@@ -262,6 +262,9 @@ body[data-bevy-theme] .ws-fix .ws-btn {
   background: var(--bevy-green); border-color: var(--bevy-green); border-radius: 9px;
 }
 body[data-bevy-theme] .ws-fix .ws-btn:hover { background: var(--bevy-dark); border-color: var(--bevy-dark); }
+/* Popups (start your day, Midday, sign out): main button in Bevy green */
+body[data-bevy-theme] .wsp-btn--primary { background: var(--bevy-green) !important; border-color: var(--bevy-green) !important; color: #fff !important; }
+body[data-bevy-theme] .wsp-btn--primary:hover { background: var(--bevy-dark) !important; border-color: var(--bevy-dark) !important; }
 body[data-bevy-theme] .ws-fix-row { border-radius: var(--radius-m); }
 body[data-bevy-theme] .ws-fix-row:not(.ws-fix-row--missing) { border-color: var(--bevy-border); }
 .dark body[data-bevy-theme] .du-notice { background: #1d3a30; color: #dcebe2; }

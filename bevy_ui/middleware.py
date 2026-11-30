@@ -3,7 +3,10 @@ Adds the Bevy theme to every HTML page without editing Horilla's templates:
 - swaps Horilla's orange colours for Bevy green in styles, scripts and colour
   attributes (bevy_ui.palette.recolor_html); page text and form values stay
   as they are,
-- loads bevy.css and bevy.js at the end of <head>.
+- loads bevy.css and bevy.js at the end of <head>,
+- shows "Bevy" instead of the default name "Horilla" in the browser tab
+  (page title and the timer title) and uses the Bevy tab icon, unless a
+  company name or icon is set (white labelling).
 Partial HTML responses (HTMX) are recoloured too. JSON, files and streamed
 responses are left alone. Turned off with BEVY_UI_ENABLED=False.
 """
@@ -17,6 +20,16 @@ from bevy_ui.palette import recolor_html
 
 VERSION = "11"
 
+_DEFAULT_NAME = "Horilla"
+_BRAND_NAME = "Bevy"
+_TITLE_RE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S | re.I)
+_COMPANY_DATA = 'id="whiteLabelCompany" data-company="%s"'
+_ICONS = {
+    "favicons/favicon-32x32.png": "bevy_ui/favicons/favicon-32x32.png",
+    "favicons/favicon-16x16.png": "bevy_ui/favicons/favicon-16x16.png",
+    "favicons/apple-touch-icon.png": "bevy_ui/favicons/apple-touch-icon.png",
+}
+
 
 def _head_tags():
     css = static("bevy_ui/bevy.css") + "?v=" + VERSION
@@ -25,6 +38,19 @@ def _head_tags():
         f'<link rel="stylesheet" href="{css}" data-bevy-ui>'
         f'<script src="{js}" defer data-bevy-ui></script>'
     )
+
+
+def brand_html(text):
+    """Bevy name and icon in the browser tab, only where Horilla's defaults are shown."""
+    text = _TITLE_RE.sub(
+        lambda m: m.group(1) + re.sub(r"\b%s\b" % _DEFAULT_NAME, _BRAND_NAME, m.group(2)) + m.group(3),
+        text,
+        count=1,
+    )
+    text = text.replace(_COMPANY_DATA % _DEFAULT_NAME, _COMPANY_DATA % _BRAND_NAME)
+    for old, new in _ICONS.items():
+        text = text.replace('href="%s"' % static(old), 'href="%s?v=%s"' % (static(new), VERSION))
+    return text
 
 
 class BevyThemeMiddleware:
@@ -44,7 +70,7 @@ class BevyThemeMiddleware:
             text = response.content.decode(charset)
         except (UnicodeDecodeError, AttributeError):
             return response
-        text = recolor_html(text)
+        text = brand_html(recolor_html(text))
         head_end = text.find("</head>")
         if head_end != -1 and static("bevy_ui/bevy.css") not in text[:head_end]:
             text = text[:head_end] + _head_tags() + text[head_end:]

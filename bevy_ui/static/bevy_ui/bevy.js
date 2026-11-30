@@ -40,7 +40,7 @@
 
   function topbar() {
     var bell = document.querySelector("[data-bevy-topbar], #notificationIcon, .oh-navbar__notification-link");
-    var bar = bell ? bell.closest("header, nav, .flex") : null;
+    var bar = document.getElementById("mainHeader") || (bell ? bell.closest("header, nav") : null);
     if (bar && !bar.classList.contains("bevy-topbar")) bar.classList.add("bevy-topbar");
   }
 
@@ -58,4 +58,11 @@
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run);
   else run();
   document.addEventListener("htmx:afterSettle", run);
+  // keep it open when the window is widened past the breakpoint
+  if (window.matchMedia) {
+    var wide = window.matchMedia("(min-width: 992px)");
+    var onChange = function (e) { if (e.matches) keepSidebarOpen(); };
+    if (wide.addEventListener) wide.addEventListener("change", onChange);
+    else if (wide.addListener) wide.addListener(onChange);
+  }
 })();

@@ -255,3 +255,13 @@ body[data-bevy-theme] .ws-fix .ws-btn:hover { background: var(--bevy-dark); bord
 body[data-bevy-theme] .ws-fix-row { border-radius: var(--radius-m); }
 body[data-bevy-theme] .ws-fix-row:not(.ws-fix-row--missing) { border-color: var(--bevy-border); }
 .dark body[data-bevy-theme] .du-notice { background: #1d3a30; color: #dcebe2; }
+
+/* Dark mode: Bevy green is darker than Horilla's orange, so text and icons
+   drawn in the primary colour on dark surfaces use a light green tint. */
+body.dark .group:hover .group-hover\:text-primary-600,
+body.dark .group:hover .group-hover\:text-primary-700 { color: var(--primary-500, #b9d6c6) !important; }
+body.dark .note-editor.note-frame .note-toolbar .note-btn.active,
+body.dark .note-editor.note-frame .note-toolbar .note-btn:active {
+  background: #1d3a30 !important;
+  color: var(--primary-500, #b9d6c6) !important;
+}

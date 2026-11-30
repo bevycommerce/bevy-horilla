@@ -1,17 +1,21 @@
 """
 Adds the Bevy theme to every HTML page without editing Horilla's templates:
-- swaps Horilla's orange colours for Bevy green (bevy_ui.palette.recolor),
+- swaps Horilla's orange colours for Bevy green in styles, scripts and colour
+  attributes (bevy_ui.palette.recolor_html); page text and form values stay
+  as they are,
 - loads bevy.css and bevy.js at the end of <head>.
 Partial HTML responses (HTMX) are recoloured too. JSON, files and streamed
 responses are left alone. Turned off with BEVY_UI_ENABLED=False.
 """
 
+import re
+
 from django.conf import settings
 from django.templatetags.static import static
 
-from bevy_ui.palette import recolor
+from bevy_ui.palette import recolor_html
 
-VERSION = "9"
+VERSION = "10"
 
 
 def _head_tags():
@@ -40,10 +44,11 @@ class BevyThemeMiddleware:
             text = response.content.decode(charset)
         except (UnicodeDecodeError, AttributeError):
             return response
-        text = recolor(text)
-        if "</head>" in text and "data-bevy-ui" not in text:
-            text = text.replace("</head>", _head_tags() + "</head>", 1)
-            text = text.replace("<body", '<body data-bevy-theme="1"', 1) if "data-bevy-theme" not in text else text
+        text = recolor_html(text)
+        head_end = text.find("</head>")
+        if head_end != -1 and static("bevy_ui/bevy.css") not in text[:head_end]:
+            text = text[:head_end] + _head_tags() + text[head_end:]
+            text = re.sub(r"<body\b(?![^>]*data-bevy-theme)", '<body data-bevy-theme="1"', text, count=1)
         response.content = text.encode(charset)
         if response.has_header("Content-Length"):
             response["Content-Length"] = str(len(response.content))

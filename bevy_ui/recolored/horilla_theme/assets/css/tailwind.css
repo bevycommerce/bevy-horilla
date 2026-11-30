@@ -2305,7 +2305,7 @@ video {
 
 .border-\[\#17654E\] {
   --tw-border-opacity: 1;
-  border-color: rgb(229 79 56 / var(--tw-border-opacity, 1));
+  border-color: rgb(23 101 78 / var(--tw-border-opacity, 1));
 }
 
 .border-\[\#e5e5e5\] {
@@ -2652,7 +2652,7 @@ video {
 
 .bg-\[\#1B6B51\] {
   --tw-bg-opacity: 1;
-  background-color: rgb(215 57 29 / var(--tw-bg-opacity, 1));
+  background-color: rgb(27 107 81 / var(--tw-bg-opacity, 1));
 }
 
 .bg-\[\#d821491c\] {
@@ -4343,7 +4343,7 @@ video {
 
 .hover\:text-\[\#103E32\]:hover {
   --tw-text-opacity: 1;
-  color: rgb(172 59 42 / var(--tw-text-opacity, 1));
+  color: rgb(16 62 50 / var(--tw-text-opacity, 1));
 }
 
 .hover\:text-\[\#d10b0b\]:hover {

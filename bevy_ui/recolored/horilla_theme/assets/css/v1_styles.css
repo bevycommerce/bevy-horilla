@@ -273,7 +273,7 @@
 }
 
 .oh-switch .oh-switch__checkbox:checked {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
 }
 
 .oh-switch .oh-switch__checkbox:checked::after {
@@ -286,7 +286,7 @@
 }
 
 .oh-switch .oh-switch__checkbox:checked:hover {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
 }
 
 .oh-input,
@@ -1186,29 +1186,29 @@ input[type="file"] {
 }
 
 .oh-btn--secondary {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
   color: hsl(0, 0%, 100%);
 }
 
 .oh-btn--secondary:hover,
 .oh-btn--secondary:focus,
 .oh-btn--secondary:focus-visible {
-  background-color: hsl(8, 77%, 48%);
+  background-color: hsl(160, 60%, 26%);
   color: white;
 }
 
 .oh-btn--secondary:disabled {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
 }
 
 .oh-btn--secondary-outline {
-  color: hsl(8, 77%, 56%);
+  color: hsl(162, 63%, 24%);
 }
 
 .oh-btn--secondary-outline:hover,
 .oh-btn--secondary-outline:focus,
 .oh-btn--secondary-outline:focus-visible {
-  color: hsl(8, 77%, 48%);
+  color: hsl(160, 60%, 26%);
 }
 
 .oh-btn--success {
@@ -1367,14 +1367,14 @@ input[type="file"] {
 }
 
 .oh-btn--secondary-link {
-  color: hsl(8, 77%, 56%);
+  color: hsl(162, 63%, 24%);
   background-color: transparent;
 }
 
 .oh-btn--secondary-link:hover,
 .oh-btn--secondary-link:focus,
 .oh-btn--secondary-link:focus-visible {
-  color: hsl(8, 77%, 48%);
+  color: hsl(160, 60%, 26%);
   background-color: transparent;
 }
 
@@ -1392,13 +1392,13 @@ input[type="file"] {
 
 .oh-btn--light {
   background-color: hsl(0, 0%, 97.5%);
-  color: hsl(8, 77%, 56%);
+  color: hsl(162, 63%, 24%);
 }
 
 .oh-btn--light:hover,
 .oh-btn--light:focus,
 .oh-btn--light:focus-visible {
-  color: hsl(8, 77%, 48%);
+  color: hsl(160, 60%, 26%);
   background-color: hsl(213, 22%, 93%);
 }
 
@@ -1506,12 +1506,12 @@ table .oh-btn-group a {
   color: hsl(148, 71%, 38%) !important;
 }
 .oh-btn--light-bkg.oh-btn--secondary {
-  color: hsl(8, 77%, 56%) !important;
+  color: hsl(162, 63%, 24%) !important;
 }
 .oh-btn--light-bkg.oh-btn--secondary:hover,
 .oh-btn--light-bkg.oh-btn--secondary:focus,
 .oh-btn--light-bkg.oh-btn--secondary:focus-visible {
-  color: hsl(8, 77%, 48%) !important;
+  color: hsl(160, 60%, 26%) !important;
 }
 
 .oh-btn--disabled {
@@ -1595,26 +1595,26 @@ table .oh-btn-group a {
 
 .oh-apply_btn {
   font-weight: 500;
-  border: 1px solid hsl(8, 77%, 56%);
+  border: 1px solid hsl(162, 63%, 24%);
   background-color: hsl(0, 0%, 97.5%);
-  color: hsl(8, 77%, 56%);
+  color: hsl(162, 63%, 24%);
   text-decoration: none;
 }
 
 .oh-apply_btn:active {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
   color: hsl(0, 0%, 100%);
 }
 
 .oh-apply_btn:focus {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
   color: hsl(0, 0%, 100%);
   border: none;
   outline: none;
 }
 
 .oh-apply_btn:hover {
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
   color: hsl(0, 0%, 100%);
   text-decoration: none;
 }
@@ -1694,8 +1694,8 @@ table .oh-btn-group a {
 }
 
 .oh-hover-btn__small:hover {
-  background-color: var(--primary-600, hsl(8, 77%, 56%));
-  border: 1px solid var(--primary-600, hsl(8, 61%, 50%));
+  background-color: var(--primary-600, hsl(162, 63%, 24%));
+  border: 1px solid var(--primary-600, hsl(160, 60%, 27%));
   color: hsl(0, 0%, 100%);
   transition: 0.3s;
   transform: scale(105%);
@@ -2648,7 +2648,7 @@ ul.errorlist ul.errorlist {
 }
 
 .sidebox ul li a:hover {
-  background: rgb(227 78 56 / 10%);
+  background: rgb(23 101 78 / 10%);
   color: #17654E;
   /* border-right: 2px solid #17654E; */
 }
@@ -2659,7 +2659,7 @@ ul.errorlist ul.errorlist {
 }
 
 .sidebox ul li a.active {
-  background: rgb(227 78 56 / 10%);
+  background: rgb(23 101 78 / 10%);
   color: #17654E;
 }
 
@@ -2807,7 +2807,7 @@ ul.errorlist ul.errorlist {
 }
 
 .oh-filter-tag:hover .oh-filter-tag__close {
-  color: hsl(8, 77%, 56%);
+  color: hsl(162, 63%, 24%);
 }
 
 .oh-filter-tag:hover .oh-filter-tag__close::before {
@@ -2838,7 +2838,7 @@ ul.errorlist ul.errorlist {
 }
 
 .oh-filter-tag__close:hover {
-  color: hsl(8, 61%, 50%);
+  color: hsl(160, 60%, 27%);
   transition: all 0.4s ease-in-out;
 }
 
@@ -2871,7 +2871,7 @@ ul.errorlist ul.errorlist {
 }
 
 .oh-titlebar__tag-close {
-  background-color: var(--primary-600, hsl(8, 77%, 56%));
+  background-color: var(--primary-600, hsl(162, 63%, 24%));
   color: hsl(0, 0%, 100%);
   width: 16px;
   height: 16px;
@@ -2886,7 +2886,7 @@ ul.errorlist ul.errorlist {
 }
 
 .oh-titlebar__tag-close:hover {
-  background-color: var(--primary-700, hsl(8, 61%, 50%));
+  background-color: var(--primary-700, hsl(160, 60%, 27%));
 }
 
 .oh-titlebar__save {
@@ -3297,7 +3297,7 @@ form:has(.oh-upload-loader.htmx-request) :is(button[type="submit"], input[type="
 }
 
 .oh-dropdown__link:hover {
-  color: var(--primary-600, hsl(8, 77%, 56%)) !important;
+  color: var(--primary-600, hsl(162, 63%, 24%)) !important;
   text-decoration: none !important;
 }
 
@@ -3969,7 +3969,7 @@ span.oh-activity-sidebar__a img {
 }
 
 .oh-profile-section__sidebar-item--active {
-  border-right: 4px solid hsl(8, 77%, 56%);
+  border-right: 4px solid hsl(162, 63%, 24%);
 }
 
 .oh-profile-section__sidebar-link:hover,
@@ -4136,20 +4136,20 @@ span.oh-activity-sidebar__a img {
 }
 
 .oh-general__tab-link--active {
-  border-bottom: 3px solid hsl(8, 77%, 56%);
+  border-bottom: 3px solid hsl(162, 63%, 24%);
 }
 
 @media (max-width: 575.98px) {
   .oh-general__tab-link--active {
     border-bottom: none;
     background-color: rgba(229.194, 79.4444, 56.406, 0.1);
-    color: hsl(8, 77%, 56%);
+    color: hsl(162, 63%, 24%);
     border-radius: 0.25rem;
   }
 
   .oh-general__tab-link--active:focus,
   .oh-general__tab-link--active:focus-visible {
-    color: hsl(8, 77%, 56%);
+    color: hsl(162, 63%, 24%);
   }
 }
 
@@ -4667,7 +4667,7 @@ input[type="range"]::-ms-fill-upper {
 .pvtFilterBox p :nth-child(1) {
   width: 100%;
   border-radius: 6px !important;
-  background-color: hsl(8, 77%, 56%);
+  background-color: hsl(162, 63%, 24%);
   color: hsl(0, 0%, 100%);
   text-decoration: none;
   font-size: 0.9rem;

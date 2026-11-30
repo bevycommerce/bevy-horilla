@@ -33,6 +33,7 @@ from daily_updates.models import (
     DailyUpdate,
     UpdateVisibility,
 )
+from workspace_attendance import conf as workspace_conf
 from workspace_attendance.adapters import get_adapter
 from workspace_attendance.views import login_required
 
@@ -114,6 +115,7 @@ def _render_day(request, employee, work_date, message="", error="", regular=Fals
         "regular": regular,
         "message": message,
         "error": error,
+        "sign_out_needs_update": workspace_conf.get("WORKSPACE_SIGN_OUT_NEEDS_UPDATE"),
     }
     template = "daily_updates/my_updates.html" if page else "daily_updates/_my_day.html"
     return render(request, template, context, status=status)

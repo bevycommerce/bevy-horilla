@@ -47,11 +47,11 @@ class Command(BaseCommand):
         parser.add_argument("--check", action="store_true", help="Only check that the copies are up to date.")
 
     def handle(self, *args, check=False, **options):
-        stale = []
+        stale, missing = [], []
         for rel in FILES:
             src = original(rel)
             if src is None:
-                self.stdout.write(self.style.WARNING(f"skipped (not found): {rel}"))
+                missing.append(rel)
                 continue
             new = recolor(src.read_text(encoding="utf-8"))
             dest = OUT / rel
@@ -62,5 +62,22 @@ class Command(BaseCommand):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(new, encoding="utf-8")
             self.stdout.write(f"recoloured {rel}")
+        # copies of files no longer in FILES would keep shadowing Horilla's originals
+        listed = {OUT / rel for rel in FILES}
+        obsolete = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("*") if p.is_file() and p not in listed)
+        if obsolete and not check:
+            for rel in obsolete:
+                (OUT / rel).unlink()
+                self.stdout.write(f"removed obsolete copy {rel}")
+            obsolete = []
+        problems = []
+        if missing:
+            problems.append(
+                "Horilla file not found (renamed or removed? update FILES and delete its copy): " + ", ".join(missing)
+            )
         if stale:
-            raise CommandError("Out of date, run bevy_ui_build: " + ", ".join(stale))
+            problems.append("Out of date, run bevy_ui_build: " + ", ".join(stale))
+        if obsolete:
+            problems.append("Obsolete copies, run bevy_ui_build: " + ", ".join(obsolete))
+        if problems:
+            raise CommandError(" | ".join(problems))

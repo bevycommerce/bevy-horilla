@@ -178,7 +178,7 @@
 }
 
 .sidebox ul li a:hover {
-  background: rgb(227 78 56 / 10%);
+  background: rgb(23 101 78 / 10%);
   /* Comment this line for dynamic theme  */
   /* color: #17654E; */
   /* border-right: 2px solid #17654E; */
@@ -190,7 +190,7 @@
 }
 
 .sidebox ul li a.active {
-  background: rgb(227 78 56 / 10%);
+  background: rgb(23 101 78 / 10%);
   color: #17654E;
 }
 

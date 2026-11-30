@@ -106,6 +106,7 @@ INSTALLED_APPS = [
     "workspace_attendance",
     "daily_updates",
     "workspace_reminders",
+    "bevy_ui",
 ]
 
 # ========================================
@@ -230,6 +231,9 @@ MIDDLEWARE = [
     # converts a PermissionDenied from the Axes backend into the
     # lockout response.
     "axes.middleware.AxesMiddleware",
+    # Bevy look: recolours HTML and adds bevy.css/bevy.js. Listed last so it
+    # sees the page before GZip compresses it.
+    "bevy_ui.middleware.BevyThemeMiddleware",
 ]
 
 ROOT_URLCONF = "horilla.urls"
@@ -294,6 +298,13 @@ if REDIS_URL:
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STATICFILES_DIRS = [BASE_DIR / "static"]
+
+# Bevy People Operations look (bevy_ui). One switch: BEVY_UI_ENABLED=False in
+# .env brings back Horilla's own look. The recoloured CSS copies are served in
+# place of Horilla's originals (see bevy_ui/management/commands/bevy_ui_build.py).
+BEVY_UI_ENABLED = os.environ.get("BEVY_UI_ENABLED", "True").lower() not in ("0", "false", "no")
+if BEVY_UI_ENABLED:
+    STATICFILES_DIRS.insert(0, BASE_DIR / "bevy_ui" / "recolored")
 # STATICFILES_STORAGE = "whitenoise.storage.CompressedStaticFilesStorage"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},

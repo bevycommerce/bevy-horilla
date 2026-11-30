@@ -1,0 +1,257 @@
+/*
+ * Bevy People Operations look for the Horilla portal (bevy_ui).
+ * Loaded after Horilla's own CSS by bevy_ui.middleware. Changes only the look:
+ * no page, menu item or option is added or removed.
+ * Turn off with BEVY_UI_ENABLED=False.
+ */
+
+:root {
+  --bevy-green: #17654e;
+  --bevy-green-700: #14594a;
+  --bevy-dark: #103e32;
+  --bevy-mint: #eaf3ed;
+  --bevy-mint-2: #f2f7f3;
+  --bevy-ink: #18332a;
+  --bevy-muted: #66776e;
+  --bevy-border: #dde6e0;
+  --bevy-border-soft: #edf1ed;
+  --bevy-canvas: #f5f7f3;
+  --bevy-focus: #008c8f;
+  --bevy-danger: #a33232;
+  --bevy-danger-bg: #fbecec;
+  --bevy-warn: #875716;
+  --bevy-warn-bg: #f8efd9;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px; --space-6: 32px; --space-7: 40px;
+  --radius-s: 8px; --radius-m: 12px; --radius-l: 16px;
+
+  /* Horilla's theme variables point at the Bevy palette */
+  --primary-100: #eaf3ed;
+  --primary-200: #f2f7f3;
+  --primary-300: #e3efe7;
+  --primary-500: #b9d6c6;
+  --primary-600: #17654e;
+  --primary-700: #14594a;
+  --primary-800: #103e32;
+  --btn-add-another: #b9d6c6;
+}
+
+/* ---------- Page ---------- */
+html body[data-bevy-theme] {
+  font-family: Inter, "Plus Jakarta Sans", Arial, sans-serif;
+  color: var(--bevy-ink);
+  background: var(--bevy-canvas);
+}
+html:not(.dark) body[data-bevy-theme] main,
+html:not(.dark) body[data-bevy-theme] #main,
+html:not(.dark) body[data-bevy-theme] .oh-wrapper-main,
+html:not(.dark) body[data-bevy-theme] .bg-\[\#f8fafc\],
+html:not(.dark) body[data-bevy-theme] .bg-gray-50 {
+  background-color: var(--bevy-canvas);
+}
+html:not(.dark) body[data-bevy-theme] h1, html:not(.dark) body[data-bevy-theme] h2, html:not(.dark) body[data-bevy-theme] h3 {
+  color: var(--bevy-ink);
+  letter-spacing: -0.01em;
+}
+
+/* Visible keyboard focus everywhere */
+body[data-bevy-theme] a:focus-visible,
+body[data-bevy-theme] button:focus-visible,
+body[data-bevy-theme] input:focus-visible,
+body[data-bevy-theme] select:focus-visible,
+body[data-bevy-theme] textarea:focus-visible,
+body[data-bevy-theme] [tabindex]:focus-visible {
+  outline: 3px solid var(--bevy-focus) !important;
+  outline-offset: 2px;
+}
+
+/* ---------- Sidebar ---------- */
+body[data-bevy-theme] #sidebar {
+  background: #fff;
+  border-right: 1px solid var(--bevy-border);
+}
+.bevy-brand { display: flex; flex-direction: column; line-height: 1; min-width: 0; }
+.bevy-brand__word {
+  font-size: 32px; font-weight: 700; letter-spacing: -0.2px; color: #0f1f19;
+}
+.bevy-brand__word span { color: var(--bevy-green); }
+.bevy-brand__tag {
+  margin-top: 8px; font-size: 9.5px; font-weight: 600; letter-spacing: 2px;
+  color: var(--bevy-muted); text-transform: uppercase; white-space: nowrap;
+}
+/* No lock button in the sidebar header (the sidebar stays open; see bevy.js) */
+body[data-bevy-theme] #sidebarPinBtn { display: none !important; }
+body[data-bevy-theme] #sidebar .bevy-has-brand > img,
+body[data-bevy-theme] #sidebar .bevy-has-brand > .oh-sidebar__company-details { display: none !important; }
+.bevy-navtitle {
+  margin: 4px 12px 8px; font-size: 10px; font-weight: 600; letter-spacing: 1.6px;
+  color: var(--bevy-muted); text-transform: uppercase;
+}
+body[data-bevy-theme] #sidebar .sideboxmain {
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--bevy-ink) !important;
+  border-radius: var(--radius-s);
+}
+body[data-bevy-theme] #sidebar .sideboxmain .oh-sidebar-label { color: inherit !important; font-weight: 500; }
+body[data-bevy-theme] #sidebar .sideboxmain img {
+  filter: brightness(0) invert(17%) sepia(18%) saturate(700%) hue-rotate(110deg) !important;
+  opacity: 0.85;
+}
+body[data-bevy-theme] #sidebar .sideboxmain:hover {
+  background: var(--bevy-mint-2) !important;
+  color: var(--bevy-ink) !important;
+}
+body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current,
+body[data-bevy-theme] #sidebar .sideboxmain.active,
+body[data-bevy-theme] #sidebar .sideboxmain[aria-expanded="true"] {
+  background: var(--bevy-mint) !important;
+  color: var(--bevy-green) !important;
+  box-shadow: none !important;
+}
+body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current .oh-sidebar-label,
+body[data-bevy-theme] #sidebar .sideboxmain.active .oh-sidebar-label,
+body[data-bevy-theme] #sidebar .sideboxmain[aria-expanded="true"] .oh-sidebar-label { font-weight: 650; }
+body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current img,
+body[data-bevy-theme] #sidebar .sideboxmain.active img,
+body[data-bevy-theme] #sidebar .sideboxmain[aria-expanded="true"] img {
+  filter: brightness(0) invert(28%) sepia(60%) saturate(560%) hue-rotate(118deg) brightness(90%) !important;
+  opacity: 1;
+}
+body[data-bevy-theme] #sidebar .sidebar-subnav-link { color: var(--bevy-muted); border-radius: 6px; }
+body[data-bevy-theme] #sidebar .sidebar-subnav-link:hover { background: var(--bevy-mint-2); color: var(--bevy-ink); }
+body[data-bevy-theme] #sidebar .sidebar-subnav-link.active,
+body[data-bevy-theme] #sidebar .sidebar-subnav-link[aria-current="page"] { color: var(--bevy-green); font-weight: 600; background: var(--bevy-mint); }
+body[data-bevy-theme] #sidebar .sidebar-version { border-top-color: var(--bevy-border); color: var(--bevy-muted); }
+
+/* ---------- Top bar ---------- */
+/* The first step of the page trail is the company name ("Horilla"); it is not shown */
+body[data-bevy-theme] #breadcrumbs-container .breadcrumb > li:first-child { display: none; }
+body[data-bevy-theme] .oh-navbar,
+body[data-bevy-theme] #navbar,
+body[data-bevy-theme] .bevy-topbar {
+  background: rgba(255, 255, 255, 0.94) !important;
+  border-bottom: 1px solid var(--bevy-border) !important;
+  backdrop-filter: blur(12px);
+}
+body[data-bevy-theme] .bevy-topbar .bevy-icon-btn {
+  background: var(--bevy-mint) !important;
+  color: var(--bevy-green) !important;
+}
+
+/* ---------- Cards and panels ---------- */
+body[data-bevy-theme] .oh-card,
+body[data-bevy-theme] .oh-card-dashboard,
+body[data-bevy-theme] .oh-dashboard-card,
+body[data-bevy-theme] .ws-card,
+body[data-bevy-theme] .du-panel,
+body[data-bevy-theme] .du-card,
+body[data-bevy-theme] .rounded-xl.bg-white,
+body[data-bevy-theme] .rounded-lg.bg-white.shadow,
+body[data-bevy-theme] .bg-white.rounded-md.shadow-card {
+  border: 1px solid var(--bevy-border) !important;
+  border-radius: var(--radius-l) !important;
+  box-shadow: 0 6px 25px rgba(24, 51, 42, 0.03) !important;
+}
+
+/* ---------- Buttons ---------- */
+body[data-bevy-theme] .oh-btn--primary,
+body[data-bevy-theme] .oh-btn--secondary,
+body[data-bevy-theme] .btn,
+body[data-bevy-theme] .bg-primary-600,
+body[data-bevy-theme] button[type="submit"].bg-\[\#17654E\] {
+  border-radius: 9px !important;
+  font-weight: 600;
+}
+body[data-bevy-theme] .oh-btn--light-bkg,
+body[data-bevy-theme] .oh-btn--light {
+  background: #fff;
+  color: var(--bevy-green);
+  border: 1px solid #d6e0d9;
+  border-radius: 9px;
+}
+body[data-bevy-theme] .oh-btn--danger { border-radius: 9px; }
+
+/* ---------- Form fields ---------- */
+body[data-bevy-theme] input[type="text"],
+body[data-bevy-theme] input[type="email"],
+body[data-bevy-theme] input[type="number"],
+body[data-bevy-theme] input[type="date"],
+body[data-bevy-theme] input[type="time"],
+body[data-bevy-theme] input[type="password"],
+body[data-bevy-theme] input[type="search"],
+body[data-bevy-theme] select,
+body[data-bevy-theme] textarea,
+body[data-bevy-theme] .oh-input,
+body[data-bevy-theme] .oh-select {
+  border-radius: var(--radius-s);
+}
+html:not(.dark) body[data-bevy-theme] input,
+html:not(.dark) body[data-bevy-theme] select,
+html:not(.dark) body[data-bevy-theme] textarea { border-color: #d5e0d8; color: var(--bevy-ink); }
+body[data-bevy-theme] input:focus,
+body[data-bevy-theme] select:focus,
+body[data-bevy-theme] textarea:focus {
+  border-color: var(--bevy-green) !important;
+  box-shadow: 0 0 0 3px rgba(23, 101, 78, 0.12) !important;
+}
+html:not(.dark) body[data-bevy-theme] label { color: var(--bevy-ink); }
+
+/* ---------- Tables ---------- */
+body[data-bevy-theme] table th,
+body[data-bevy-theme] .oh-sticky-table__th {
+  color: var(--bevy-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+body[data-bevy-theme] table td,
+body[data-bevy-theme] .oh-sticky-table__td { border-color: var(--bevy-border-soft); }
+
+/* ---------- Status chips and notices ---------- */
+body[data-bevy-theme] .oh-badge,
+body[data-bevy-theme] .du-badge,
+body[data-bevy-theme] .ws-status { border-radius: 6px; }
+
+/* ---------- Our own pages ---------- */
+html:not(.dark) body[data-bevy-theme] .ws-card {
+  --ws-text: var(--bevy-ink);
+  --ws-muted: var(--bevy-muted);
+  --ws-border: var(--bevy-border);
+}
+body[data-bevy-theme] .ws-card { --ws-green: var(--bevy-green); padding: 24px 28px; }
+body[data-bevy-theme] .ws-card h2,
+body[data-bevy-theme] .ws-card .ws-title {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  color: var(--bevy-green) !important;
+}
+body[data-bevy-theme] .du-wrap,
+body[data-bevy-theme] .du-page { --du-accent: var(--bevy-green); }
+
+/* ---------- Dark mode keeps working ---------- */
+.dark body[data-bevy-theme],
+body[data-bevy-theme].dark { background: #101614; color: #e5ece8; }
+.dark body[data-bevy-theme] #sidebar { background: #121a17; border-right-color: #23302b; }
+.dark .bevy-brand__word { color: #f2f7f3; }
+.dark body[data-bevy-theme] #sidebar .sideboxmain { color: #dce9df !important; }
+html.dark body[data-bevy-theme] #sidebar nav .sideboxmain img { filter: brightness(0) invert(88%) !important; }
+html.dark body[data-bevy-theme] #sidebar nav .sideboxmain.sidebox-current img { filter: brightness(0) invert(82%) sepia(15%) saturate(400%) hue-rotate(95deg) !important; }
+.dark body[data-bevy-theme] #sidebar .sideboxmain:hover { background: #1a2622 !important; }
+.dark body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current { background: #1d3a30 !important; color: #b9d6c6 !important; }
+
+/* ---------- Daily Updates and Fix My Times (our pages) ---------- */
+body[data-bevy-theme] .du-page { --du-accent: var(--bevy-green); }
+html:not(.dark) body[data-bevy-theme] .du-page { --du-border: var(--bevy-border); --du-text: var(--bevy-ink); --du-muted: var(--bevy-muted); --du-soft: var(--bevy-mint-2); }
+body[data-bevy-theme] .du-notice { background: var(--bevy-mint); color: var(--bevy-dark); border-radius: var(--radius-s); }
+body[data-bevy-theme] .du-link { color: var(--bevy-green); }
+body[data-bevy-theme] .ws-fix .ws-btn {
+  background: var(--bevy-green); border-color: var(--bevy-green); border-radius: 9px;
+}
+body[data-bevy-theme] .ws-fix .ws-btn:hover { background: var(--bevy-dark); border-color: var(--bevy-dark); }
+body[data-bevy-theme] .ws-fix-row { border-radius: var(--radius-m); }
+body[data-bevy-theme] .ws-fix-row:not(.ws-fix-row--missing) { border-color: var(--bevy-border); }
+.dark body[data-bevy-theme] .du-notice { background: #1d3a30; color: #dcebe2; }

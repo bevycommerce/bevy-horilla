@@ -50,7 +50,7 @@ class MyPageTests(ViewBase):
         self.assertContains(response, "Skip Midday")
         self.assertContains(response, "Write Midday note later")
         self.assertContains(response, "Combine with End of Day")
-        self.assertContains(response, "never blocks Sign Out")
+        self.assertContains(response, "You still need your End of Day update before you sign out")
         self.assertContains(response, "unless HR has limited who can see them")
         self.assertContains(response, self.today.strftime("%d %b %Y"))
 

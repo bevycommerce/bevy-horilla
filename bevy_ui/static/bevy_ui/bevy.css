@@ -242,6 +242,16 @@ html.dark body[data-bevy-theme] #sidebar nav .sideboxmain img { filter: brightne
 html.dark body[data-bevy-theme] #sidebar nav .sideboxmain.sidebox-current img { filter: brightness(0) invert(82%) sepia(15%) saturate(400%) hue-rotate(95deg) !important; }
 .dark body[data-bevy-theme] #sidebar .sideboxmain:hover { background: #1a2622 !important; }
 .dark body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current { background: #1d3a30 !important; color: #b9d6c6 !important; }
+html.dark body[data-bevy-theme] .oh-navbar,
+html.dark body[data-bevy-theme] #navbar,
+html.dark body[data-bevy-theme] .bevy-topbar {
+  background: rgba(16, 22, 20, 0.94) !important;
+  border-bottom-color: #23302b !important;
+}
+html.dark body[data-bevy-theme] .bevy-topbar .bevy-icon-btn {
+  background: #1d3a30 !important;
+  color: #b9d6c6 !important;
+}
 
 /* ---------- Daily Updates and Fix My Times (our pages) ---------- */
 body[data-bevy-theme] .du-page { --du-accent: var(--bevy-green); }

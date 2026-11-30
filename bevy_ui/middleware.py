@@ -15,7 +15,7 @@ from django.templatetags.static import static
 
 from bevy_ui.palette import recolor_html
 
-VERSION = "10"
+VERSION = "11"
 
 
 def _head_tags():

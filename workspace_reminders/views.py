@@ -147,14 +147,20 @@ def sign_out(request, delivery_id):
             return _sign_out_box(request, employee) or HttpResponse("")
         return render(request, TEMPLATE, _ctx(delivery, error=error.message))
     engine.acknowledge(employee, delivery.pk)
-    return _card_refresh(
+    return _reload_page(_card_refresh(
         _done(request, body.get("message") or _("Signed out at %(time)s.") % {"time": timezone.localtime().strftime("%H:%M")})
-    )
+    ))
 
 
 def _card_refresh(response):
     """Ask the My Workspace card to reload, so it shows the new state at once."""
     response["HX-Trigger"] = "wsCardRefresh"
+    return response
+
+
+def _reload_page(response):
+    """Reload the whole page, so the work timer in the browser tab starts or stops too."""
+    response["HX-Refresh"] = "true"
     return response
 
 
@@ -186,7 +192,7 @@ def start_day(request, delivery_id):
     except attendance.WorkspaceError as error:
         return render(request, START_TEMPLATE, _start_ctx(delivery, error=error.message, error_code=error.code))
     engine.acknowledge(employee, delivery.pk)
-    return _card_refresh(render(request, START_TEMPLATE, {"done": True, "message": body.get("message", "")}))
+    return _reload_page(_card_refresh(render(request, START_TEMPLATE, {"done": True, "message": body.get("message", "")})))
 
 
 @login_required
@@ -220,7 +226,8 @@ def sign_out_with_update(request):
         return HttpResponse("")
     state = attendance.get_state(employee)
     if state["status"] not in WORKING:
-        return _card_refresh(_done(request, _("You are not signed in right now.")))
+        # already signed out (for example from another tab): show the true state
+        return _reload_page(_card_refresh(_done(request, _("You are not signed in right now."))))
     work_date = state["work_date"]
     text = request.POST.get("summary", "")
     try:
@@ -250,7 +257,7 @@ def sign_out_with_update(request):
             request, SIGN_OUT_TEMPLATE, {"done": True, "message": _("Update sent.") + " " + error.message}
         )
         return _card_refresh(response)
-    return _card_refresh(_done_sign_out(request, body))
+    return _reload_page(_card_refresh(_done_sign_out(request, body)))
 
 
 def _done_sign_out(request, body):

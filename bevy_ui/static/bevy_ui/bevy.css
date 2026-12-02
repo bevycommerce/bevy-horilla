@@ -139,6 +139,10 @@ body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
   background: var(--bevy-mint) !important;
   color: var(--bevy-green) !important;
 }
+body[data-bevy-theme] .bevy-topbar button.w-12.h-12:hover {
+  background: var(--bevy-green) !important;
+  color: #ffffff !important;
+}
 
 /* ---------- Cards and panels ---------- */
 body[data-bevy-theme] .oh-card,
@@ -252,6 +256,10 @@ html.dark body[data-bevy-theme] .bevy-topbar {
 html.dark body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
   background: #1d3a30 !important;
   color: #b9d6c6 !important;
+}
+html.dark body[data-bevy-theme] .bevy-topbar button.w-12.h-12:hover {
+  background: #2c5747 !important;
+  color: #ffffff !important;
 }
 
 /* ---------- Daily Updates and Fix My Times (our pages) ---------- */

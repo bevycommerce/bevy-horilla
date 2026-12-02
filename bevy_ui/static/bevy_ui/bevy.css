@@ -134,9 +134,14 @@ body[data-bevy-theme] .bevy-topbar {
   border-bottom: 1px solid var(--bevy-border) !important;
   backdrop-filter: blur(12px);
 }
-body[data-bevy-theme] .bevy-topbar .bevy-icon-btn {
+/* the round icon buttons of the top bar (dark mode, settings, help, notifications, company) */
+body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
   background: var(--bevy-mint) !important;
   color: var(--bevy-green) !important;
+}
+body[data-bevy-theme] .bevy-topbar button.w-12.h-12:hover {
+  background: var(--bevy-green) !important;
+  color: #ffffff !important;
 }
 
 /* ---------- Cards and panels ---------- */
@@ -242,6 +247,20 @@ html.dark body[data-bevy-theme] #sidebar nav .sideboxmain img { filter: brightne
 html.dark body[data-bevy-theme] #sidebar nav .sideboxmain.sidebox-current img { filter: brightness(0) invert(82%) sepia(15%) saturate(400%) hue-rotate(95deg) !important; }
 .dark body[data-bevy-theme] #sidebar .sideboxmain:hover { background: #1a2622 !important; }
 .dark body[data-bevy-theme] #sidebar .sideboxmain.sidebox-current { background: #1d3a30 !important; color: #b9d6c6 !important; }
+html.dark body[data-bevy-theme] .oh-navbar,
+html.dark body[data-bevy-theme] #navbar,
+html.dark body[data-bevy-theme] .bevy-topbar {
+  background: rgba(16, 22, 20, 0.94) !important;
+  border-bottom-color: #23302b !important;
+}
+html.dark body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
+  background: #1d3a30 !important;
+  color: #b9d6c6 !important;
+}
+html.dark body[data-bevy-theme] .bevy-topbar button.w-12.h-12:hover {
+  background: #2c5747 !important;
+  color: #ffffff !important;
+}
 
 /* ---------- Daily Updates and Fix My Times (our pages) ---------- */
 body[data-bevy-theme] .du-page { --du-accent: var(--bevy-green); }
@@ -252,6 +271,9 @@ body[data-bevy-theme] .ws-fix .ws-btn {
   background: var(--bevy-green); border-color: var(--bevy-green); border-radius: 9px;
 }
 body[data-bevy-theme] .ws-fix .ws-btn:hover { background: var(--bevy-dark); border-color: var(--bevy-dark); }
+/* Popups (start your day, Midday, sign out): main button in Bevy green */
+body[data-bevy-theme] .wsp-btn--primary { background: var(--bevy-green) !important; border-color: var(--bevy-green) !important; color: #fff !important; }
+body[data-bevy-theme] .wsp-btn--primary:hover { background: var(--bevy-dark) !important; border-color: var(--bevy-dark) !important; }
 body[data-bevy-theme] .ws-fix-row { border-radius: var(--radius-m); }
 body[data-bevy-theme] .ws-fix-row:not(.ws-fix-row--missing) { border-color: var(--bevy-border); }
 .dark body[data-bevy-theme] .du-notice { background: #1d3a30; color: #dcebe2; }

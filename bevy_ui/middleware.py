@@ -3,19 +3,44 @@ Adds the Bevy theme to every HTML page without editing Horilla's templates:
 - swaps Horilla's orange colours for Bevy green in styles, scripts and colour
   attributes (bevy_ui.palette.recolor_html); page text and form values stay
   as they are,
-- loads bevy.css and bevy.js at the end of <head>.
+- loads bevy.css and bevy.js at the end of <head>,
+- shows "Bevy" instead of the default name "Horilla" in the browser tab
+  (page title and the timer title) and uses the Bevy tab icon, unless a
+  company name or icon is set (white labelling),
+- shows the work timer in the browser tab only to someone who signed in
+  today (or is still signed in from yesterday); everyone else sees just the
+  name,
+- says "Get started with Bevy HR" on the dashboard setup banner.
 Partial HTML responses (HTMX) are recoloured too. JSON, files and streamed
 responses are left alone. Turned off with BEVY_UI_ENABLED=False.
 """
 
 import re
+from datetime import timedelta
 
+from django.apps import apps
 from django.conf import settings
+from django.db.models import Q
 from django.templatetags.static import static
+from django.utils import timezone
 
 from bevy_ui.palette import recolor_html
 
-VERSION = "10"
+VERSION = "13"
+
+_DEFAULT_NAME = "Horilla"
+_BRAND_NAME = "Bevy"
+_TITLE_RE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S | re.I)
+_COMPANY_DATA = 'id="whiteLabelCompany" data-company="%s"'
+_ICONS = {
+    "favicons/favicon-32x32.png": "bevy_ui/favicons/favicon-32x32.png",
+    "favicons/favicon-16x16.png": "bevy_ui/favicons/favicon-16x16.png",
+    "favicons/apple-touch-icon.png": "bevy_ui/favicons/apple-touch-icon.png",
+}
+_BANNER_OLD = 'class="hcl-title">Get started with Horilla HR<'
+_BANNER_NEW = 'class="hcl-title">Get started with Bevy HR<'
+# Horilla's timer script fills only a <title> that has the time-runner class.
+_TIMER_TITLE = '<title class="time-runner stop-runner">'
 
 
 def _head_tags():
@@ -25,6 +50,44 @@ def _head_tags():
         f'<link rel="stylesheet" href="{css}" data-bevy-ui>'
         f'<script src="{js}" defer data-bevy-ui></script>'
     )
+
+
+def brand_html(text):
+    """Bevy name and icon in the browser tab, only where Horilla's defaults are shown."""
+    # With white labelling on, the title and the timer name hold the company's own
+    # name (for example "Horilla Logistics"), which is kept as it is.
+    if not getattr(settings, "WHITE_LABELLING", False):
+        text = _TITLE_RE.sub(
+            lambda m: m.group(1) + re.sub(r"\b%s\b" % _DEFAULT_NAME, _BRAND_NAME, m.group(2)) + m.group(3),
+            text,
+            count=1,
+        )
+        # the timer script (timeRunner.js) writes this name into the tab title
+        text = text.replace(_COMPANY_DATA % _DEFAULT_NAME, _COMPANY_DATA % _BRAND_NAME)
+    for old, new in _ICONS.items():
+        text = text.replace('href="%s"' % static(old), 'href="%s?v=%s"' % (static(new), VERSION))
+    return text.replace(_BANNER_OLD, _BANNER_NEW)
+
+
+def signed_in_today(user):
+    """True if the person signed in today, or is still signed in from yesterday (night shift)."""
+    if not apps.is_installed("attendance"):
+        return True
+    employee = getattr(user, "employee_get", None)
+    if employee is None:
+        return False
+    today = timezone.localdate()
+    return employee.employee_attendance_activities.filter(
+        Q(attendance_date=today)
+        | Q(attendance_date=today - timedelta(days=1), clock_out__isnull=True)
+    ).exists()
+
+
+def timer_title(text, request):
+    """Keep only the name in the tab (no 00:00:00 or yesterday's time) until the person signs in today."""
+    if _TIMER_TITLE not in text or signed_in_today(getattr(request, "user", None)):
+        return text
+    return text.replace(_TIMER_TITLE, "<title>", 1)
 
 
 class BevyThemeMiddleware:
@@ -44,7 +107,7 @@ class BevyThemeMiddleware:
             text = response.content.decode(charset)
         except (UnicodeDecodeError, AttributeError):
             return response
-        text = recolor_html(text)
+        text = timer_title(brand_html(recolor_html(text)), request)
         head_end = text.find("</head>")
         if head_end != -1 and static("bevy_ui/bevy.css") not in text[:head_end]:
             text = text[:head_end] + _head_tags() + text[head_end:]

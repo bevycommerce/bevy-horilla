@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 from functools import wraps
 
+from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.translation import gettext as _
@@ -81,8 +82,12 @@ def workspace_card(request):
     return _render_card(request, employee)
 
 
-def _run_action(request, call):
-    """Run one service call and re-render the card with its message or error."""
+def _run_action(request, call, reload_page=False):
+    """Run one service call and re-render the card with its message or error.
+
+    reload_page: after a successful call, reload the whole page so the work timer
+    in the browser tab starts or stops too (it only changes when the page loads).
+    """
     employee = _employee(request)
     if employee is None:
         return HttpResponse("")
@@ -100,6 +105,11 @@ def _run_action(request, call):
         # open the "last update" box (workspace_reminders popup) right away
         request.session[SIGN_OUT_POPUP_FLAG] = True
         response["HX-Trigger"] = "wsSignOutUpdate"
+    elif reload_page and not error:
+        # the reload replaces the card, so show its message on the reloaded page
+        if message:
+            messages.success(request, message)
+        response["HX-Refresh"] = "true"
     return response
 
 
@@ -108,7 +118,9 @@ def _run_action(request, call):
 def sign_in(request):
     ip, coords = get_client_ip(request), _coords(request)
     return _run_action(
-        request, lambda e: services.sign_in(e, source="web", client_ip=ip, coords=coords)
+        request,
+        lambda e: services.sign_in(e, source="web", client_ip=ip, coords=coords),
+        reload_page=True,
     )
 
 
@@ -117,7 +129,9 @@ def sign_in(request):
 def sign_out(request):
     ip, coords = get_client_ip(request), _coords(request)
     return _run_action(
-        request, lambda e: services.sign_out(e, source="web", client_ip=ip, coords=coords)
+        request,
+        lambda e: services.sign_out(e, source="web", client_ip=ip, coords=coords),
+        reload_page=True,
     )
 
 

@@ -9,6 +9,7 @@ import logging
 from datetime import datetime
 from functools import wraps
 
+from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils.translation import gettext as _
@@ -105,6 +106,9 @@ def _run_action(request, call, reload_page=False):
         request.session[SIGN_OUT_POPUP_FLAG] = True
         response["HX-Trigger"] = "wsSignOutUpdate"
     elif reload_page and not error:
+        # the reload replaces the card, so show its message on the reloaded page
+        if message:
+            messages.success(request, message)
         response["HX-Refresh"] = "true"
     return response
 

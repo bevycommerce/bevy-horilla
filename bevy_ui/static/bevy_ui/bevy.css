@@ -134,7 +134,8 @@ body[data-bevy-theme] .bevy-topbar {
   border-bottom: 1px solid var(--bevy-border) !important;
   backdrop-filter: blur(12px);
 }
-body[data-bevy-theme] .bevy-topbar .bevy-icon-btn {
+/* the round icon buttons of the top bar (dark mode, settings, help, notifications, company) */
+body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
   background: var(--bevy-mint) !important;
   color: var(--bevy-green) !important;
 }
@@ -248,7 +249,7 @@ html.dark body[data-bevy-theme] .bevy-topbar {
   background: rgba(16, 22, 20, 0.94) !important;
   border-bottom-color: #23302b !important;
 }
-html.dark body[data-bevy-theme] .bevy-topbar .bevy-icon-btn {
+html.dark body[data-bevy-theme] .bevy-topbar button.w-12.h-12 {
   background: #1d3a30 !important;
   color: #b9d6c6 !important;
 }

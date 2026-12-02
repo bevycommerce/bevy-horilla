@@ -15,6 +15,7 @@ last update opens a box to write it; sending it signs the employee out.
 
 from datetime import datetime
 
+from django.contrib import messages
 from django.http import HttpResponse
 from django.shortcuts import render
 from django.utils import timezone
@@ -147,9 +148,8 @@ def sign_out(request, delivery_id):
             return _sign_out_box(request, employee) or HttpResponse("")
         return render(request, TEMPLATE, _ctx(delivery, error=error.message))
     engine.acknowledge(employee, delivery.pk)
-    return _reload_page(_card_refresh(
-        _done(request, body.get("message") or _("Signed out at %(time)s.") % {"time": timezone.localtime().strftime("%H:%M")})
-    ))
+    message = body.get("message") or _("Signed out at %(time)s.") % {"time": timezone.localtime().strftime("%H:%M")}
+    return _reload_page(request, _card_refresh(_done(request, message)), message)
 
 
 def _card_refresh(response):
@@ -158,8 +158,13 @@ def _card_refresh(response):
     return response
 
 
-def _reload_page(response):
-    """Reload the whole page, so the work timer in the browser tab starts or stops too."""
+def _reload_page(request, response, message=""):
+    """Reload the whole page, so the work timer in the browser tab starts or stops too.
+
+    The reload replaces the box, so its message is shown on the reloaded page instead.
+    """
+    if message:
+        messages.success(request, message)
     response["HX-Refresh"] = "true"
     return response
 
@@ -192,7 +197,8 @@ def start_day(request, delivery_id):
     except attendance.WorkspaceError as error:
         return render(request, START_TEMPLATE, _start_ctx(delivery, error=error.message, error_code=error.code))
     engine.acknowledge(employee, delivery.pk)
-    return _reload_page(_card_refresh(render(request, START_TEMPLATE, {"done": True, "message": body.get("message", "")})))
+    message = body.get("message", "")
+    return _reload_page(request, _card_refresh(render(request, START_TEMPLATE, {"done": True, "message": message})), message)
 
 
 @login_required
@@ -227,7 +233,8 @@ def sign_out_with_update(request):
     state = attendance.get_state(employee)
     if state["status"] not in WORKING:
         # already signed out (for example from another tab): show the true state
-        return _reload_page(_card_refresh(_done(request, _("You are not signed in right now."))))
+        message = _("You are not signed in right now.")
+        return _reload_page(request, _card_refresh(_done(request, message)), message)
     work_date = state["work_date"]
     text = request.POST.get("summary", "")
     try:
@@ -257,9 +264,13 @@ def sign_out_with_update(request):
             request, SIGN_OUT_TEMPLATE, {"done": True, "message": _("Update sent.") + " " + error.message}
         )
         return _card_refresh(response)
-    return _reload_page(_card_refresh(_done_sign_out(request, body)))
+    message = _sign_out_message(body)
+    return _reload_page(request, _card_refresh(_done_sign_out(request, message)), message)
 
 
-def _done_sign_out(request, body):
-    message = _("Update sent.") + " " + (body.get("message") or "")
-    return render(request, SIGN_OUT_TEMPLATE, {"done": True, "message": message.strip()})
+def _sign_out_message(body):
+    return (_("Update sent.") + " " + (body.get("message") or "")).strip()
+
+
+def _done_sign_out(request, message):
+    return render(request, SIGN_OUT_TEMPLATE, {"done": True, "message": message})

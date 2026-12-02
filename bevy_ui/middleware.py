@@ -26,7 +26,7 @@ from django.utils import timezone
 
 from bevy_ui.palette import recolor_html
 
-VERSION = "11"
+VERSION = "12"
 
 _DEFAULT_NAME = "Horilla"
 _BRAND_NAME = "Bevy"
@@ -54,11 +54,14 @@ def _head_tags():
 
 def brand_html(text):
     """Bevy name and icon in the browser tab, only where Horilla's defaults are shown."""
-    text = _TITLE_RE.sub(
-        lambda m: m.group(1) + re.sub(r"\b%s\b" % _DEFAULT_NAME, _BRAND_NAME, m.group(2)) + m.group(3),
-        text,
-        count=1,
-    )
+    # With white labelling on, the title holds the company's own name (for example
+    # "Horilla Logistics"), which is kept as it is.
+    if not getattr(settings, "WHITE_LABELLING", False):
+        text = _TITLE_RE.sub(
+            lambda m: m.group(1) + re.sub(r"\b%s\b" % _DEFAULT_NAME, _BRAND_NAME, m.group(2)) + m.group(3),
+            text,
+            count=1,
+        )
     text = text.replace(_COMPANY_DATA % _DEFAULT_NAME, _COMPANY_DATA % _BRAND_NAME)
     for old, new in _ICONS.items():
         text = text.replace('href="%s"' % static(old), 'href="%s?v=%s"' % (static(new), VERSION))

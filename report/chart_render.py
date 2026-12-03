@@ -32,12 +32,12 @@ logger = logging.getLogger(__name__)
 # duplicated literals in separate files linked only by a comment, so drift
 # between the PDF charts and the Excel charts was a matter of time.
 PALETTE_HEX = [
-    "E54F38",  # coral — brand primary
+    "17654E",  # Bevy green — brand primary
     "2563EB",  # blue
-    "15803D",  # green
+    "F59E0B",  # amber
     "7C3AED",  # violet
     "0D9488",  # teal
-    "F59E0B",  # amber
+    "E11D48",  # rose
 ]
 
 PALETTE = [colors.HexColor(f"#{value}") for value in PALETTE_HEX]

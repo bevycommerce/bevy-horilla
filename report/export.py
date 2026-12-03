@@ -24,17 +24,17 @@ from horilla.export_safety import FORMULA_TRIGGERS, neutralize_formula
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Style tokens — Horilla primary (coral / #E54F38)
+# Style tokens — Bevy primary (green / #17654E)
 # ---------------------------------------------------------------------------
-COLOR_PRIMARY = "E54F38"
-COLOR_PRIMARY_DARK = "CE4732"
-COLOR_PRIMARY_SOFT = "FCEDEB"
+COLOR_PRIMARY = "17654E"
+COLOR_PRIMARY_DARK = "14594A"
+COLOR_PRIMARY_SOFT = "E3EFE7"
 COLOR_SLATE = "595959"
 COLOR_TEXT = "333333"
-COLOR_ROW_ALT = "FEF6F5"
+COLOR_ROW_ALT = "F2F7F3"
 COLOR_WHITE = "FFFFFF"
-COLOR_BORDER = "F7C8C1"
-COLOR_KPI_VALUE = "AC3B2A"
+COLOR_BORDER = "B9D6C6"
+COLOR_KPI_VALUE = "103E32"
 COLOR_FILTER_BG = "FFF4CE"
 COLOR_FILTER_BORDER = "E8B84B"
 
@@ -395,7 +395,7 @@ def _styles():
         "filter_bold": Font(name="Calibri", size=10, bold=True, color=COLOR_TEXT),
         "section_fill": PatternFill("solid", fgColor=COLOR_PRIMARY_SOFT),
         "header_fill": PatternFill("solid", fgColor=COLOR_PRIMARY),
-        "kpi_fill": PatternFill("solid", fgColor="FEF6F5"),
+        "kpi_fill": PatternFill("solid", fgColor="F2F7F3"),
         "alt_fill": PatternFill("solid", fgColor=COLOR_ROW_ALT),
         "filter_fill": PatternFill("solid", fgColor=COLOR_FILTER_BG),
         "border": border,
@@ -428,7 +428,7 @@ def _apply_print_setup(ws, meta: Optional[dict] = None, landscape: bool = False)
     ws.page_setup.fitToHeight = 0
     ws.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
 
-    product = meta.get("product_name") or "Horilla HR"
+    product = meta.get("product_name") or "Bevy HR"
     generated = _local_stamp()
     ws.oddFooter.left.text = f"{product}"
     ws.oddFooter.left.size = 8
@@ -487,7 +487,7 @@ def _write_letterhead(ws, company: dict, styles, meta: dict, col_span: int = 6) 
     product = ws.cell(
         row=1,
         column=col_span,
-        value=meta.get("product_name") or "Horilla HR · Standard Reports",
+        value=meta.get("product_name") or "Bevy HR · Standard Reports",
     )
     product.font = styles["product_font"]
     product.alignment = styles["right"]
@@ -803,7 +803,7 @@ def _write_cover(wb, payload: dict[str, Any], meta: Optional[dict] = None):
         column=1,
         value=(
             "Confidential — for internal use only. "
-            "Figures are aggregated server-side from Horilla HR source data."
+            "Figures are aggregated server-side from Bevy HR source data."
         ),
     )
     footer.font = styles["footer_font"]
@@ -992,7 +992,7 @@ def _chart_palette_hex() -> list[str]:
 
         return list(PALETTE_HEX)
     except Exception:
-        return ["E54F38", "2563EB", "15803D", "7C3AED", "0D9488", "F59E0B"]
+        return ["17654E", "2563EB", "F59E0B", "7C3AED", "0D9488", "E11D48"]
 
 
 def _add_native_chart(
@@ -1126,9 +1126,9 @@ def export_xlsx(
     _write_chart_sheet(wb, payload, meta=meta)
 
     props = wb.properties
-    props.title = str(payload.get("title") or "Horilla Report")
+    props.title = str(payload.get("title") or "Bevy HR Report")
     company = _company_from_meta(meta)
-    props.creator = company.get("name") or "Horilla HR"
+    props.creator = company.get("name") or "Bevy HR"
     props.description = (
         f"Standard report export · {(payload.get('slug') or '')} · "
         f"{_period_label(payload.get('period') or {})}"
@@ -1397,7 +1397,7 @@ def export_pdf(
                 "dense": len(headers) > 8,
                 "report_ref": payload.get("slug") or meta.get("slug") or "",
                 "product_name": meta.get("product_name")
-                or "Horilla HR · Standard Reports",
+                or "Bevy HR · Standard Reports",
                 "generated_at": generated_str,
                 "generated_by": meta.get("user") or "",
             },

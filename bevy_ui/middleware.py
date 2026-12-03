@@ -10,7 +10,8 @@ Adds the Bevy theme to every HTML page without editing Horilla's templates:
 - shows the work timer in the browser tab only to someone who signed in
   today (or is still signed in from yesterday); everyone else sees just the
   name,
-- says "Get started with Bevy HR" on the dashboard setup banner.
+- says "Get started with Bevy HR" on the dashboard setup banner, and "Bevy HR"
+  in the version label and settings, with a Bevy example email on login.
 Partial HTML responses (HTMX) are recoloured too. JSON, files and streamed
 responses are left alone. Turned off with BEVY_UI_ENABLED=False.
 """
@@ -26,7 +27,7 @@ from django.utils import timezone
 
 from bevy_ui.palette import recolor_html
 
-VERSION = "13"
+VERSION = "14"
 
 _DEFAULT_NAME = "Horilla"
 _BRAND_NAME = "Bevy"
@@ -39,6 +40,13 @@ _ICONS = {
 }
 _BANNER_OLD = 'class="hcl-title">Get started with Horilla HR<'
 _BANNER_NEW = 'class="hcl-title">Get started with Bevy HR<'
+# Other fixed Horilla texts shown on screen (exact text, so people's own data is never changed)
+_TEXTS = {
+    "e.g. adam.luis@horilla.com": "e.g. name@bevycommerce.com",
+    'title="Horilla HR version ': 'title="Bevy HR version ',
+}
+# "Horilla HR 2.3.0" in Settings > System preferences > About
+_ABOUT_RE = re.compile(r'>(\s*)Horilla HR(\s*<span class="font-semibold select-text">)')
 # Horilla's timer script fills only a <title> that has the time-runner class.
 _TIMER_TITLE = '<title class="time-runner stop-runner">'
 
@@ -66,6 +74,9 @@ def brand_html(text):
         text = text.replace(_COMPANY_DATA % _DEFAULT_NAME, _COMPANY_DATA % _BRAND_NAME)
     for old, new in _ICONS.items():
         text = text.replace('href="%s"' % static(old), 'href="%s?v=%s"' % (static(new), VERSION))
+    for old, new in _TEXTS.items():
+        text = text.replace(old, new)
+    text = _ABOUT_RE.sub(r">\1Bevy HR\2", text)
     return text.replace(_BANNER_OLD, _BANNER_NEW)
 
 

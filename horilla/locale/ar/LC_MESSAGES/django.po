@@ -22577,8 +22577,8 @@ msgstr ""
 msgid "Document Expiry Aging"
 msgstr "تقادم انتهاء صلاحية المستندات"
 
-msgid "Overdue and upcoming horilla_documents expiry buckets (90-day horizon)."
-msgstr "شرائح انتهاء صلاحية horilla_documents المتأخرة والقادمة (أفق 90 يومًا)."
+msgid "Overdue and upcoming document expiry buckets (90-day horizon)."
+msgstr "شرائح انتهاء صلاحية المستندات المتأخرة والقادمة (أفق 90 يومًا)."
 
 msgid "Headcount Bridge"
 msgstr "جسر عدد الموظفين"

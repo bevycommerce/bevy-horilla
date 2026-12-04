@@ -94,6 +94,9 @@ body[data-bevy-theme] #sidebar .sideboxmain {
   border-radius: var(--radius-s);
 }
 body[data-bevy-theme] #sidebar .sideboxmain .oh-sidebar-label { color: inherit !important; font-weight: 500; }
+/* Tickets (helpdesk) is not used by the company: hide its sidebar menu.
+   Matched by its icon, so it works in every language. */
+body[data-bevy-theme] #sidebar .sidebar-item:has(img[src*="headset-solid.svg"]) { display: none !important; }
 body[data-bevy-theme] #sidebar .sideboxmain img {
   filter: brightness(0) invert(17%) sepia(18%) saturate(700%) hue-rotate(110deg) !important;
   opacity: 0.85;

@@ -52,21 +52,26 @@ def history_date_label(history_date, today=None):
     return day.strftime("%b %d, %Y")
 
 
+# The system user that scheduled jobs act as. Its username stays as it is
+# (code looks it up by name); it is only shown as "Bevy Bot".
+_BOT_USERNAME = "Horilla Bot"
+
+
 def _actor_name(updated_by):
-    if updated_by is None:
-        return _("Horilla Bot")
+    if updated_by is None or getattr(updated_by, "username", None) == _BOT_USERNAME:
+        return _("Bevy Bot")
     if hasattr(updated_by, "get_full_name"):
         return updated_by.get_full_name() or str(updated_by)
-    return str(updated_by) or _("Horilla Bot")
+    return str(updated_by) or _("Bevy Bot")
 
 
 def _actor_avatar(updated_by):
-    if updated_by is None:
-        return "https://ui-avatars.com/api/?name=Horilla+Bot&background=random"
+    if updated_by is None or getattr(updated_by, "username", None) == _BOT_USERNAME:
+        return "https://ui-avatars.com/api/?name=Bevy+Bot&background=random"
     getter = getattr(updated_by, "get_avatar", None)
     if callable(getter):
         return getter()
-    return "https://ui-avatars.com/api/?name=Horilla+Bot&background=random"
+    return "https://ui-avatars.com/api/?name=Bevy+Bot&background=random"
 
 
 def _normalize_tracking_change(change):
@@ -160,7 +165,7 @@ class _AuditActor:
 
     def __init__(self, employee=None, name=None):
         self.employee = employee
-        self.name = name or _("Horilla Bot")
+        self.name = name or _("Bevy Bot")
 
     def get_full_name(self):
         if self.employee and hasattr(self.employee, "get_full_name"):

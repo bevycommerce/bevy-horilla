@@ -6,18 +6,24 @@ are changed in place; no table or column changes.
 
 from django.db import migrations
 
-OLD = "Horilla"
-NEW = "Bevy HR"
+# "Horilla HR" first, so it does not become "Bevy HR HR".
+REPLACEMENTS = (("Horilla HR", "Bevy HR"), ("Horilla", "Bevy HR"))
+
+
+def _bevy(text):
+    for old, new in REPLACEMENTS:
+        text = text.replace(old, new)
+    return text
 
 
 def rename(apps, schema_editor):
     for model_name in ("Tour", "TourStep"):
         model = apps.get_model("horilla_tour", model_name)
-        for obj in model.objects.filter(title__contains=OLD) | model.objects.filter(
-            description__contains=OLD
+        for obj in model.objects.filter(title__contains="Horilla") | model.objects.filter(
+            description__contains="Horilla"
         ):
-            obj.title = obj.title.replace(OLD, NEW)
-            obj.description = obj.description.replace(OLD, NEW)
+            obj.title = _bevy(obj.title)
+            obj.description = _bevy(obj.description)
             obj.save(update_fields=["title", "description"])
 
 

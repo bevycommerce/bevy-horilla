@@ -22474,7 +22474,7 @@ msgstr "依互斥來源分類的錄用轉換率（優先計算內部推薦，不
 msgid "Document Expiry Aging"
 msgstr "文件到期時效"
 
-msgid "Overdue and upcoming horilla_documents expiry buckets (90-day horizon)."
+msgid "Overdue and upcoming document expiry buckets (90-day horizon)."
 msgstr "已逾期及即將到期的文件區間（90天展望期）。"
 
 msgid "Headcount Bridge"

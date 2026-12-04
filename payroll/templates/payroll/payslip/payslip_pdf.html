@@ -92,7 +92,7 @@
                                 class="logo"
                                 width="36"
                                 height="36"
-                                src="{% if resolved_company.icon %}{{ protocol }}://{{ host }}{{ resolved_company.icon.url }}{% else %}{{ protocol }}://{{ host }}{% static 'images/ui/auth-logo.png' %}{% endif %}"
+                                src="{% if resolved_company.icon %}{{ protocol }}://{{ host }}{{ resolved_company.icon.url }}{% else %}{{ protocol }}://{{ host }}{% static 'images/ui/auth-logo.png' %}?v=14{% endif %}"
                                 alt="{% trans 'Company Logo' %}"
                             >
                         </td>

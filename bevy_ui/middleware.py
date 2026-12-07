@@ -46,6 +46,17 @@ _TEXTS = {
     'title="Horilla HR version ': 'title="Bevy HR version ',
 }
 # "Horilla HR 2.3.0" in Settings > System preferences > About
+# Logo files that now hold the Bevy logo under Horilla's old names. Static files
+# are cached for a year (browsers and Cloudflare), so the link gets a version,
+# or people who saw the old logo keep seeing it.
+_LOGOS = (
+    "horilla_theme/assets/img/logo.svg",
+    "horilla_theme/assets/img/horilla-logo.png",
+    "images/ui/auth-logo.png",
+    "images/ui/horilla-logo.png",
+    "images/ui/horilla-sticker-round.png",
+)
+_LOGO_RE = re.compile(r"(/static/(?:%s))(['\"])" % "|".join(re.escape(p) for p in _LOGOS))
 _ABOUT_RE = re.compile(r'>(\s*)Horilla HR(\s*<span class="font-semibold select-text">)')
 # Horilla's timer script fills only a <title> that has the time-runner class.
 _TIMER_TITLE = '<title class="time-runner stop-runner">'
@@ -76,6 +87,7 @@ def brand_html(text):
         text = text.replace('href="%s"' % static(old), 'href="%s?v=%s"' % (static(new), VERSION))
     for old, new in _TEXTS.items():
         text = text.replace(old, new)
+    text = _LOGO_RE.sub(r"\1?v=" + VERSION + r"\2", text)
     text = _ABOUT_RE.sub(r">\1Bevy HR\2", text)
     return text.replace(_BANNER_OLD, _BANNER_NEW)
 

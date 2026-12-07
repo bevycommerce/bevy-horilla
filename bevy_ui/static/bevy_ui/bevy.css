@@ -151,7 +151,6 @@ body[data-bevy-theme] .bevy-topbar button.w-12.h-12:hover {
 body[data-bevy-theme] .oh-card,
 body[data-bevy-theme] .oh-card-dashboard,
 body[data-bevy-theme] .oh-dashboard-card,
-body[data-bevy-theme] .ws-card,
 body[data-bevy-theme] .du-panel,
 body[data-bevy-theme] .du-card,
 body[data-bevy-theme] .rounded-xl.bg-white,
@@ -223,19 +222,14 @@ body[data-bevy-theme] .du-badge,
 body[data-bevy-theme] .ws-status { border-radius: 6px; }
 
 /* ---------- Our own pages ---------- */
-html:not(.dark) body[data-bevy-theme] .ws-card {
-  --ws-text: var(--bevy-ink);
-  --ws-muted: var(--bevy-muted);
-  --ws-border: var(--bevy-border);
-}
-body[data-bevy-theme] .ws-card { --ws-green: var(--bevy-green); padding: 24px 28px; }
+/* The My Workspace card has its own green look (workspace_card.html): only the title colour here */
 body[data-bevy-theme] .ws-card h2,
 body[data-bevy-theme] .ws-card .ws-title {
   font-size: 11px !important;
   font-weight: 700 !important;
-  letter-spacing: 1.8px;
+  letter-spacing: 1.8px !important;
   text-transform: uppercase;
-  color: var(--bevy-green) !important;
+  color: rgba(255, 255, 255, 0.82) !important;
 }
 body[data-bevy-theme] .du-wrap,
 body[data-bevy-theme] .du-page { --du-accent: var(--bevy-green); }

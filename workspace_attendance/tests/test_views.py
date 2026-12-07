@@ -65,7 +65,7 @@ class CardRenderTests(CardTestBase):
         states = {
             "not_signed_in": ("Start Your Day", "Not Signed In"),
             "signed_out": ("Sign In Again", "Signed Out"),
-            "working": ("Sign Out", "Away"),
+            "working": ("Wrap up & sign out", "Away"),
             "away": ("Back", "Away"),
             "on_break": ("End Break", "Prayer"),
         }
@@ -97,7 +97,7 @@ class CardActionTests(CardTestBase):
     def test_sign_in_shows_working(self):
         response = self.post("workspace-sign-in")
         self.assertContains(response, "Working")
-        self.assertContains(response, "Sign Out")
+        self.assertContains(response, "Wrap up & sign out")
         self.assertContains(response, "Signed in at")
         self.assertTrue(Attendance.objects.filter(employee_id=self.employee).exists())
 

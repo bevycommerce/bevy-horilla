@@ -52,11 +52,14 @@ def combine_mode(employee, work_date):
 
 
 def due_time(window, kind_conf, signed_in_at=None):
-    """When a reminder kind first becomes due. anchor "sign_in" counts from the sign-in time."""
+    """When a reminder kind first becomes due, or None. anchor "sign_in" counts from the sign-in time;
+    the other anchors need the day's shift window."""
     if kind_conf["anchor"] == "sign_in":
         if signed_in_at is None:
             return None
         return signed_in_at + timedelta(minutes=kind_conf["offset"])
+    if window is None:
+        return None  # no shift that day: shift-based reminders have no due time
     start, end = window
     anchor = {"start": start, "mid": start + (end - start) / 2, "end": end}[kind_conf["anchor"]]
     return anchor + timedelta(minutes=kind_conf["offset"])

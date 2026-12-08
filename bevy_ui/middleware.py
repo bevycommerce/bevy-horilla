@@ -27,7 +27,7 @@ from django.utils import timezone
 
 from bevy_ui.palette import recolor_html
 
-VERSION = "14"
+VERSION = "15"
 
 _DEFAULT_NAME = "Horilla"
 _BRAND_NAME = "Bevy"

@@ -5,7 +5,15 @@
     <style>
         .du-vis-table { width: 100%; border-collapse: collapse; font-size: 13px; }
         .du-vis-table th, .du-vis-table td { padding: 8px 10px; border-bottom: 1px solid var(--du-border); text-align: left; vertical-align: top; }
-        .du-vis-viewers { height: 140px; min-width: 260px; }
+        .du-vis-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .du-vis-viewers { max-height: 180px; overflow-y: auto; min-width: 0; padding: 6px 10px; border: 1px solid var(--du-border); border-radius: 8px; background: var(--du-bg); }
+        fieldset.du-field { min-width: 0; margin: 0 0 10px; padding: 0; border: 0; }
+        fieldset.du-field legend { margin-bottom: 3px; padding: 0; color: var(--du-text); font-size: 13px; font-weight: 600; }
+        .du-vis-viewers label { flex-direction: row; align-items: center; gap: 8px; padding: 5px 0; font-weight: normal; cursor: pointer; }
+        @media (max-width: 640px) {
+            .du-vis-table th, .du-vis-table td { padding: 8px 6px; }
+            .du-vis-table .du-vis-job { display: none; }
+        }
     </style>
     <div class="du-page">
         <h1>{% trans "Who Sees What" %}</h1>
@@ -33,21 +41,25 @@
                                 {% for value, label in choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
                             </select>
                         </label>
-                        <label class="du-field">{% trans "Selected people (only for Selected people; hold Ctrl to pick several)" %}
-                            <select name="viewers" class="du-select du-vis-viewers" multiple>
-                                {% for person in all_employees %}<option value="{{ person.pk }}">{{ person.get_full_name }}</option>{% endfor %}
-                            </select>
-                        </label>
+                        <fieldset class="du-field">
+                            <legend>{% trans "Selected people (only for Selected people; tick each person)" %}</legend>
+                            <div class="du-vis-viewers">
+                                {% for person in all_employees %}
+                                    <label><input type="checkbox" name="viewers" value="{{ person.pk }}" /> {{ person.get_full_name }}</label>
+                                {% endfor %}
+                            </div>
+                        </fieldset>
                     </div>
                     <div class="du-actions"><button type="submit" class="du-btn du-btn--primary">{% trans "Save" %}</button></div>
                 </div>
 
+                <div class="du-vis-table-wrap">
                 <table class="du-vis-table">
                     <thead>
                         <tr>
                             <th><input type="checkbox" aria-label="{% trans 'Select all' %}" onclick="document.querySelectorAll('.du-vis-pick').forEach(function (b) { b.checked = this.checked; }, this);" /></th>
                             <th>{% trans "Employee" %}</th>
-                            <th>{% trans "Job position" %}</th>
+                            <th class="du-vis-job">{% trans "Job position" %}</th>
                             <th>{% trans "Who can see them" %}</th>
                         </tr>
                     </thead>
@@ -56,7 +68,7 @@
                             <tr>
                                 <td><input type="checkbox" class="du-vis-pick" name="employee" value="{{ row.employee.pk }}" aria-label="{{ row.employee.get_full_name }}" /></td>
                                 <td>{{ row.employee.get_full_name }}</td>
-                                <td>{{ row.employee.employee_work_info.job_position_id|default:"" }}</td>
+                                <td class="du-vis-job">{{ row.employee.employee_work_info.job_position_id|default:"" }}</td>
                                 <td>
                                     {{ row.mode_label }}
                                     {% if row.viewers %}<div class="du-muted">{% for person in row.viewers %}{{ person.get_full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}</div>{% endif %}
@@ -67,6 +79,7 @@
                         {% endfor %}
                     </tbody>
                 </table>
+                </div>
             </form>
         {% endif %}
     </div>

@@ -3,7 +3,7 @@ Adds the Bevy theme to every HTML page without editing Horilla's templates:
 - swaps Horilla's orange colours for Bevy green in styles, scripts and colour
   attributes (bevy_ui.palette.recolor_html); page text and form values stay
   as they are,
-- loads bevy.css and bevy.js at the end of <head>,
+- loads bevy.css, bevy-phone.css and bevy.js at the end of <head>,
 - shows "Bevy" instead of the default name "Horilla" in the browser tab
   (page title and the timer title) and uses the Bevy tab icon, unless a
   company name or icon is set (white labelling),
@@ -64,9 +64,11 @@ _TIMER_TITLE = '<title class="time-runner stop-runner">'
 
 def _head_tags():
     css = static("bevy_ui/bevy.css") + "?v=" + VERSION
+    phone_css = static("bevy_ui/bevy-phone.css") + "?v=" + VERSION
     js = static("bevy_ui/bevy.js") + "?v=" + VERSION
     return (
         f'<link rel="stylesheet" href="{css}" data-bevy-ui>'
+        f'<link rel="stylesheet" href="{phone_css}" data-bevy-ui>'
         f'<script src="{js}" defer data-bevy-ui></script>'
     )
 

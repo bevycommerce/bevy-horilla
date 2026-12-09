@@ -26,6 +26,11 @@
     white-space: nowrap;
     text-overflow: ellipsis;
   }
+  /* the crumb's own link/text is an inline-block capped at 280px: let it shrink to the space left */
+  body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb > li > a,
+  body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb > li > span {
+    max-width: 100%;
+  }
   body[data-bevy-theme] #mainHeader > .flex.items-center.gap-8 {
     flex: none;
     gap: 8px;
@@ -41,7 +46,11 @@
     max-width: 100%;
   }
 
-  /* The green quick-action button sits inside the left icon bar, not over the page. */
+  /* The green quick-action button sits inside the left icon bar, not over the page.
+     The menu list keeps empty space at its end so its last item can scroll above the button. */
+  body[data-bevy-theme] #sidebar nav.sidebar-scroll {
+    padding-bottom: 72px; /* the button top is 92px above the screen bottom, the list ends about 27px above it */
+  }
   body[data-bevy-theme] #sidebar ~ #floating-buttons #fabContainer.fab-container {
     left: 12px !important;
     bottom: 52px;

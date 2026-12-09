@@ -24,7 +24,6 @@ _BASE_VISIBLE = (
     "gender_distribution",
     "leave_breakdown",
     "leave_trends",
-    "attendance_overview",
 )
 
 ROLE_DEFAULT_VISIBLE: dict[str, tuple[str, ...]] = {

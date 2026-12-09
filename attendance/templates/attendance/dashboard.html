@@ -835,7 +835,6 @@
         /* ── Cursor on clickable chart areas ── */
         #chart-late-early .apexcharts-bar-area,
         #chart-overtime .apexcharts-bar-area,
-        #chart-att-overview .apexcharts-bar-area,
         #chart-avg-hours .apexcharts-bar-area,
         #chart-hours .apexcharts-bar-area,
         #chart-absenteeism .apexcharts-bar-area,
@@ -1225,38 +1224,6 @@
                                 <span class="md-pie-chip"><span class="md-pie-chip__dot" style="background:#ef4444"></span>{% blocktrans %}Below 25%{% endblocktrans %}</span>
                             </div>
                             <div id="chart-calendar"></div>
-                        </div>
-                    </div>
-
-                    <!-- Attendance Overview -->
-                    <div
-                        class="am-chart-card am-chart-card--wide"
-                        data-chart-id="attendance_overview"
-                        data-chart-section="attendance"
-                        data-chart-label="{% trans 'Attendance Daily Overview' %}"
-                        data-chart-wide="1"
-                    >
-                        <div class="am-chart-card__header">
-                            <div>
-                                <div class="am-chart-card__title">
-                                    {% trans "Attendance Daily Overview" %}
-                                </div>
-                                <div
-                                    class="am-chart-card__subtitle"
-                                    id="att-overview-subtitle"
-                                >
-                                    {% trans "On-time, late arrivals & early departures by department" %} — {% trans "Today" %}
-                                </div>
-                            </div>
-                        </div>
-                        <div class="am-chart-card__body">
-                            <div class="am-status-key">
-                                <span class="md-pie-chip"><span class="md-pie-chip__dot" style="background:#22c55e"></span>{% trans "On Time" %}</span>
-                                <span class="md-pie-chip"><span class="md-pie-chip__dot" style="background:#f59e0b"></span>{% trans "Late Arrival" %}</span>
-                                <span class="md-pie-chip"><span class="md-pie-chip__dot" style="background:#ef4444"></span>{% trans "Early Departure" %}</span>
-                            </div>
-                            <div id="chart-att-overview"></div>
-                            <div class="md-pie-legend" id="am-pie-legend-overview"></div>
                         </div>
                     </div>
 
@@ -3228,89 +3195,6 @@
             }
             loadTopAbsentees();
 
-            // ─── ATTENDANCE DAILY OVERVIEW ───
-            // Same chart as the main dashboard: today's on-time / late / early-out split of each
-            // department (100% columns). The chips under it are the departments; click one to take
-            // it out of the chart.
-            let attData = null;
-            const attOverviewLegend = createPieLegend({
-                el: document.getElementById("am-pie-legend-overview"),
-                chartKey: "att-overview",
-                noun: '{% trans "departments"|escapejs %}',
-                maxChips: 50,
-                onChange: () => drawAttendanceOverview(),
-            });
-            function drawAttendanceOverview() {
-                if (!attData) return;
-                const names = new Set(attOverviewLegend.selectedNames());
-                const data = { labels: attData.labels, dataSet: attData.dataSet.filter((d) => names.has(d.label)) };
-                const colors = ["#22c55e", "#f59e0b", "#ef4444"];
-                renderChart("att-overview", document.querySelector("#chart-att-overview"), {
-                    // x-axis = departments; the stack = on time / late arrival / early departure.
-                    series: data.labels.map((statusLabel, k) => ({ name: statusLabel, data: data.dataSet.map((d) => d.data[k]) })),
-                    chart: { type: "bar", stacked: true, stackType: "100%", height: 320, toolbar: { show: false }, background: "transparent", fontFamily: "inherit", animations: ANIM,
-                        events: { dataPointSelection: (e, ctx, config) => {
-                            // A series is a STATUS and a data point is a DEPARTMENT.
-                            const ATT_STATUS = ["on_time", "late_come", "early_out"];
-                            const deptId = data.dataSet[config.dataPointIndex]?.id;
-                            const status = ATT_STATUS[config.seriesIndex];
-                            if (!deptId || !status) return;
-                            const today = "{% now "Y-m-d" %}";
-                            const params = new URLSearchParams({
-                                present_from: today,
-                                present_to: today,
-                                attendance_status: status,
-                                employee_work_info__department_id: deptId,
-                                is_active: "True",
-                                filter_applied: "on",
-                            });
-                            window.location.href = "{% url 'employee-view' %}?" + params.toString();
-                        } },
-                    },
-                    colors,
-                    fill: { type: "gradient", gradient: { type: "vertical", shadeIntensity: 0.25, opacityFrom: 1, opacityTo: 0.85 } },
-                    plotOptions: { bar: { borderRadius: 6, borderRadiusApplication: "end", columnWidth: "58%" } },
-                    xaxis: { ...XAXIS_STYLE, categories: data.dataSet.map((d) => d.label.split(" ")),
-                        labels: { ...XAXIS_STYLE.labels, rotate: 0, rotateAlways: false, hideOverlappingLabels: false, trim: false, maxHeight: 48, style: { ...XAXIS_STYLE.labels.style, fontSize: "11px" } } },
-                    yaxis: { min: 0, max: 100, tickAmount: 4, labels: { style: { colors: textColor, fontSize: "11px" }, formatter: (v) => Math.round(v) + "%" } },
-                    grid: GRID,
-                    dataLabels: { enabled: false },
-                    legend: { show: false },
-                    tooltip: { ...TOOLTIP_STYLE, shared: true, intersect: false, custom: ({ dataPointIndex }) => {
-                        const d = data.dataSet[dataPointIndex];
-                        if (!d) return "";
-                        const total = d.data.reduce((a, b) => a + b, 0);
-                        return tipCard(d.label, [
-                            { total: true, label: '{% trans "Total"|escapejs %}', value: total },
-                            ...data.labels.map((lbl, k) => ({ color: colors[k], label: lbl, value: d.data[k], sub: total ? "(" + Math.round(d.data[k] / total * 100) + "%)" : "(0%)" })),
-                        ]);
-                    } },
-                    states: { hover: { filter: { type: "darken", value: 0.85 } } },
-                });
-            }
-            function loadAttendanceOverview() {
-                fetch("{% url 'dashboard-attendance-overview' %}")
-                    .then((r) => r.json())
-                    .then((data) => {
-                        if (!data.dataSet || !data.dataSet.length || !data.labels || !data.labels.length) {
-                            document.querySelector("#chart-att-overview").innerHTML = emptyHtml('{% trans "No attendance records available"|escapejs %}');
-                            attOverviewLegend.clear();
-                            return;
-                        }
-                        attData = data;
-                        attOverviewLegend.set(data.dataSet.map((d, i) => {
-                            const total = d.data.reduce((a, b) => a + b, 0);
-                            return { name: d.label, value: total, color: deptColor(i),
-                                detail: total + ' {% trans "total"|escapejs %} · ' + data.labels.map((l, k) => d.data[k] + " " + l).join(" · ") };
-                        }));
-                        drawAttendanceOverview();
-                    })
-                    .catch(() => {
-                        document.querySelector("#chart-att-overview").innerHTML = emptyHtml('{% trans "Unable to load"|escapejs %}');
-                    });
-            }
-            loadAttendanceOverview();
-
             // ── Re-run every load/chart function above in place (used by the
             // auto-refresh timer instead of location.reload()).
             function refreshAllData() {
@@ -3323,7 +3207,6 @@
                 loadAbsencePct();
                 loadAvgHours();
                 loadTopAbsentees();
-                loadAttendanceOverview();
             }
         })();
     </script>

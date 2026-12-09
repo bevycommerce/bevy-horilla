@@ -170,7 +170,6 @@ class ModernDashboardFetchInventoryTests(TestCase):
 
         # The charts the simplified dashboard still draws.
         for required in (
-            "dashboard-attendance-overview",
             "dashboard-leave-trends",
             "dashboard-hiring-timeline",
             "dashboard-recruitment-by-stage",

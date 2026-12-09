@@ -10,7 +10,6 @@
   body[data-bevy-theme] #mainHeader #breadcrumbs-container {
     flex: 1 1 auto;
     min-width: 0;
-    overflow: hidden;
   }
   body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb {
     flex-wrap: nowrap;
@@ -22,14 +21,16 @@
   }
   body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb > li {
     min-width: 0;
-    overflow: hidden;
     white-space: nowrap;
-    text-overflow: ellipsis;
   }
-  /* the crumb's own link/text is an inline-block capped at 280px: let it shrink to the space left */
+  /* the crumb's own link/text is an inline-block capped at 280px with "...": let it shrink to the
+     space left. Nothing around it clips, so the full-title popover on hover/tap still shows. */
   body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb > li > a,
   body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb > li > span {
     max-width: 100%;
+  }
+  body[data-bevy-theme] #mainHeader #breadcrumbs-container .breadcrumb li.crumb-has-tip:hover::after {
+    max-width: calc(100vw - 32px);
   }
   body[data-bevy-theme] #mainHeader > .flex.items-center.gap-8 {
     flex: none;

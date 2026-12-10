@@ -32,7 +32,8 @@ The Google Sheets sync is **not** part of this phase (see "Not in this phase").
 | `expense/urls.py` | `/expense/<id>/`, `/expense/<id>/edit/`, `/expense/review/`, `/expense/<id>/decide/` |
 | `expense/sidebar.py` | **Review Expenses** menu item, visible only to people who can review |
 | `expense/templates/expense/` | Detail and review pages. The form gains edit mode; the log gains a Status column and links to each expense |
-| `expense/tests/` | 23 tests: the workflow, permissions, locking, history, and the migration on old rows |
+| `expense/access.py` | Which companies' expenses an HR user may see and decide |
+| `expense/tests/` | 32 tests: the workflow, permissions, company scope, stale pages, locking, history, and the migration on old rows |
 
 Payroll, reimbursements and every other module are untouched.
 
@@ -44,6 +45,10 @@ Payroll, reimbursements and every other module are untouched.
 - **Approved is locked.** Any later correction to an approved expense is handled by HR outside Horilla, in the payroll sheet as today.
 - **No reviewing your own expense.** A reviewer cannot approve or reject their own expense; another reviewer must. Superusers are the only exception.
 - **Safe with two people at once.** If HR approves while the employee is editing, only one wins: the database row is locked and the status re-checked. Two HR users can't both decide the same expense.
+- **No decisions from an old page.** Each form carries the version of the expense it showed. If the employee changed the expense after HR opened it, HR's Approve or Reject is refused with "This expense changed since you opened it". If HR rejected it while the employee had the edit page open, the save is refused and the page reloads with HR's note, so nothing is resubmitted unseen.
+- **Per company.** A permission counts only in the company it was given for, as everywhere in Horilla. HR see, and can decide, only expenses of employees in the company they have selected (or in their companies under "All my companies"). The Expense Log and receipt files follow the same rule.
+- **History can't be lost.** An expense that has history can't be deleted, and each entry keeps the person's name, even if their account is later removed.
+- **Decision and notice together.** The status, the history entry and the notification are saved in one step. If any part fails, nothing changes and HR can just try again.
 - **Notifications** use Horilla's bell:
   - the employee is told when an expense is approved or rejected
   - the HR person who rejected it is told when it is resubmitted
@@ -52,8 +57,8 @@ Payroll, reimbursements and every other module are untouched.
 
 ## Tested
 
-- `python manage.py test expense`: 23 tests pass, including a real migration test (old row → "Recorded before review", new row → Submitted).
-- **Wider run:** 1,077 tests (expense, Phase 1 media tests, sidebar, breadcrumbs, all of payroll) pass.
+- `python manage.py test expense`: 32 tests pass, including a real migration test (old row → "Recorded before review", new row → Submitted).
+- **Wider run:** 1,437 tests (`base`, `employee`, `horilla_documents`, `expense`, `payroll`, `horilla_crumbs`) pass, except `test_demo_date_windows`, which already fails on `staging`.
 - `makemigrations --check`: no missing migrations.
 - **Real-app run** on a local copy, migrated the way staging will be (old expense first, then the migration). 25 end-to-end checks over HTTP as an employee, an HR reviewer and an unrelated employee all pass:
   - submit
@@ -100,9 +105,17 @@ You need two people: **Employee** (a normal account) and **HR** (has the two per
 | 10 | Employee | Open the expense. | **Approved**, no Edit button. The History shows Submitted → Edited → Rejected (with the note) → Resubmitted → Approved. |
 | 11 | HR | Submit an expense of your own, then open it. | "Another reviewer must approve or reject it". You can't decide your own expense. |
 | 12 | A third employee | Paste the link of the employee's expense (e.g. `/expense/12/`) or of its receipt. | **Not found** for both. |
+| 13 | HR + Employee | HR opens a Submitted expense and leaves the tab open. The employee edits its amount. HR then clicks **Approve** in the old tab. | "This expense changed since you opened it". The expense is still Submitted and shows the new amount. Approve again from the refreshed page works. |
+| 14 | HR of another company | If you have a second company: open **Review Expenses** and the Expense Log. | Only that company's expenses. |
 
 Anything different: note the step number and the expense link.
 
 ## Rollback
 
-Revert the Phase 2 commit and run `python manage.py migrate expense 0001`. Run that migration from the deploy process, not by hand on the server. Expenses stay; only the status and history are removed. The reverse migration was checked locally.
+Order matters: the migration must be reversed **while its file is still deployed**. If the code is reverted first, Django can no longer undo the migration and the `status` column stays, which breaks new submissions.
+
+1. Pause expense submissions (e.g. tell staff, or deploy during a quiet window).
+2. With the Phase 2 code still deployed, run `python manage.py migrate expense 0001` from the deploy process, not by hand on the server.
+3. Then deploy the reverted code.
+
+Expenses stay; only the status and history are removed. The reverse migration was checked locally.

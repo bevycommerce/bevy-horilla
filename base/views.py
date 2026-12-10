@@ -8842,7 +8842,16 @@ def protected_media(request, path):
     if any(part.startswith(".") for part in path.split("/")):
         raise Http404("File not found")
 
-    is_public_asset = any(path.startswith(prefix) for prefix in public_media_prefixes)
+    # Decide on the path of the file that would be served, not the requested
+    # spelling: "a//b.pdf" opens "a/b.pdf", and only "a/b.pdf" matches the
+    # name stored on its record.
+    stored_path = os.path.relpath(
+        media_path, os.path.abspath(settings.MEDIA_ROOT)
+    ).replace(os.sep, "/")
+
+    is_public_asset = any(
+        stored_path.startswith(prefix) for prefix in public_media_prefixes
+    )
 
     # Sign-in is checked before the file is looked up, so a signed-out visitor
     # gets the same answer for a file that exists and one that does not.
@@ -8862,7 +8871,7 @@ def protected_media(request, path):
 
     # Private employee and candidate files go only to the people who may see
     # the record that holds them. A refusal looks like a missing file.
-    if not is_public_asset and not may_download(request, path, viewer):
+    if not is_public_asset and not may_download(request, stored_path, viewer):
         raise Http404("File not found")
 
     # Determine the content type from the extension and decide whether the

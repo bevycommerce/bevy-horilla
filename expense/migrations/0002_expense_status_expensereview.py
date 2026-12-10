@@ -71,6 +71,10 @@ class Migration(migrations.Migration):
                         max_length=12,
                     ),
                 ),
+                (
+                    "actor_name",
+                    models.CharField(blank=True, default="", max_length=150),
+                ),
                 ("note", models.TextField(blank=True, default="")),
                 ("snapshot", models.JSONField(default=dict)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
@@ -86,7 +90,7 @@ class Migration(migrations.Migration):
                 (
                     "expense",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE,
+                        on_delete=django.db.models.deletion.PROTECT,
                         related_name="reviews",
                         to="expense.expense",
                     ),

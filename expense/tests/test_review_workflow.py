@@ -71,11 +71,14 @@ class ExpenseWorkflowBase(TestCase):
         self.client.post(reverse("expense-submit"), data)
         return Expense.objects.latest("id")
 
-    def decide(self, expense, decision, note="", user=None):
+    def decide(self, expense, decision, note="", user=None, revision=None):
+        """Decide from a page showing ``revision`` (by default the current one)."""
         self.as_user(user or self.hr_user)
+        if revision is None:
+            revision = expense.current_revision()
         return self.client.post(
             reverse("expense-decide", args=[expense.pk]),
-            {"decision": decision, "note": note},
+            {"decision": decision, "note": note, "revision": revision},
         )
 
     def edit(self, expense, **overrides):
@@ -85,6 +88,7 @@ class ExpenseWorkflowBase(TestCase):
             "vendor": expense.vendor,
             "description": expense.description,
             "amount": str(expense.amount),
+            "revision": expense.current_revision(),
         }
         data.update(overrides)
         return self.client.post(reverse("expense-edit", args=[expense.pk]), data)
@@ -324,9 +328,24 @@ class VisibilityAndHistoryTests(ExpenseWorkflowBase):
     def test_back_link_ignores_outside_urls(self):
         expense = self.submit()
         url = reverse("expense-detail", args=[expense.pk])
-        for bad in ("https://evil.example/", "javascript:alert(1)", "//evil"):
-            response = self.client.get(url, {"next": bad})
-            self.assertEqual(response.context["next"], "")
+        for bad in (
+            "https://evil.example/",
+            "javascript:alert(1)",
+            "//evil",
+            "/expense/../employee/",
+            "/expense/%2e%2e/employee/",
+            "/expense/.%2E/employee/",
+            "/expense/./../employee/",
+            "/expense/\t../employee/",
+            "/expense/%5c%5cevil",
+        ):
+            with self.subTest(next=bad):
+                response = self.client.get(url, {"next": bad})
+                self.assertEqual(response.context["next"], "")
+        good = "/expense/review/?status=approved"
+        self.as_user(self.hr_user)
+        response = self.client.get(url, {"next": good})
+        self.assertEqual(response.context["next"], good)
 
     def test_history_is_append_only(self):
         review = self.submit().reviews.get()
@@ -366,3 +385,196 @@ class ProofRecordTests(ExpenseWorkflowBase):
             ),
             ["extra.pdf", "receipt.pdf"],
         )
+
+
+class ReviewSafetyTests(ExpenseWorkflowBase):
+    """Stale pages, odd input, failures and other companies."""
+
+    def test_amount_that_int_cannot_read_is_a_field_error(self):
+        expense = self.submit()
+        for amount in ("\u00b2", "\u0663", "99999999999"):
+            with self.subTest(amount=amount):
+                response = self.edit(expense, amount=amount)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn("amount", response.context["errors"])
+        expense.refresh_from_db()
+        self.assertEqual(expense.amount, 850)
+
+    def test_edit_opened_before_a_rejection_does_not_resubmit(self):
+        expense = self.submit()
+        opened_at = expense.current_revision()
+        self.decide(expense, "reject", note="Receipt is unreadable")
+        response = self.edit(expense, amount="900", revision=opened_at)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Receipt is unreadable")
+        expense.refresh_from_db()
+        self.assertEqual((expense.status, expense.amount), (Expense.REJECTED, 850))
+        # Saved again from the page that shows the note: resubmitted.
+        self.edit(expense, amount="900")
+        expense.refresh_from_db()
+        self.assertEqual((expense.status, expense.amount), (Expense.SUBMITTED, 900))
+        self.assertEqual(self.actions(expense)[-1], ExpenseReview.RESUBMITTED)
+
+    def test_decision_from_a_page_older_than_the_last_edit_is_refused(self):
+        expense = self.submit()
+        shown = expense.current_revision()
+        self.edit(expense, amount="900")
+        self.decide(expense, "approve", revision=shown)
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.SUBMITTED)
+        self.decide(expense, "approve")
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.APPROVED)
+        self.assertEqual(expense.reviews.last().snapshot["amount"], 900)
+
+    def test_resubmission_notice_goes_to_who_rejected_it(self):
+        expense = self.submit()
+        self.decide(expense, "reject", note="Wrong amount")
+        self.edit(expense, amount="800")
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.hr_user, verb="An expense you rejected was resubmitted."
+            ).exists()
+        )
+
+    def test_failed_decision_saves_nothing_so_it_can_be_retried(self):
+        from unittest import mock
+
+        expense = self.submit()
+        self.client.raise_request_exception = True
+        with mock.patch(
+            "expense.views.notify.send", side_effect=RuntimeError("notice failed")
+        ):
+            with self.assertRaises(RuntimeError):
+                self.decide(expense, "approve")
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.SUBMITTED)
+        self.decide(expense, "approve")
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.APPROVED)
+
+    def test_proof_files_are_removed_when_the_submission_fails(self):
+        import os
+        from unittest import mock
+
+        from django.conf import settings
+
+        self.as_user(self.employee_user)
+        self.client.raise_request_exception = True
+        with mock.patch("expense.views._log", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                self.client.post(
+                    reverse("expense-submit"),
+                    {
+                        "expense_date": date.today().isoformat(),
+                        "vendor": "Cafe",
+                        "description": "Client lunch",
+                        "amount": "850",
+                        "proofs": [receipt()],
+                    },
+                )
+        self.assertFalse(Expense.objects.exists())
+        proofs_dir = os.path.join(settings.MEDIA_ROOT, "expense", "proofs")
+        self.assertEqual(
+            os.listdir(proofs_dir) if os.path.isdir(proofs_dir) else [], []
+        )
+
+    def test_expense_with_history_cannot_be_deleted(self):
+        from django.db.models import ProtectedError
+
+        expense = self.submit()
+        with self.assertRaises(ProtectedError):
+            expense.delete()
+
+    def test_history_keeps_the_reviewer_name_after_the_account_goes(self):
+        expense = self.submit()
+        self.decide(expense, "approve")
+        review = expense.reviews.last()
+        self.assertEqual(review.actor_name, self.hr.get_full_name())
+        # What deleting the account does to the row (SET_NULL).
+        ExpenseReview.objects.filter(pk=review.pk).update(actor=None)
+        self.as_user(self.employee_user)
+        response = self.client.get(reverse("expense-detail", args=[expense.pk]))
+        self.assertContains(response, self.hr.get_full_name())
+        self.assertNotContains(response, "Deleted user")
+
+
+class CompanyScopeTests(ExpenseWorkflowBase):
+    """A review grant counts only in the company it was given for."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        from django.contrib.auth.models import Group
+
+        from base.models import CompanyGroupAssignment
+
+        cls.home = cls.employee.employee_work_info.company_id
+        cls.other_company = make_company("Other Expense Co")
+        cls.outsider_user = make_user("exp-outsider")
+        cls.outsider = make_employee(
+            company=cls.other_company,
+            email="exp-outsider@test.horilla",
+            user=cls.outsider_user,
+        )
+        reviewers = Group.objects.create(name="Expense reviewers (scope test)")
+        reviewers.permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="expense",
+                codename__in=["view_expense", "change_expense"],
+            )
+        )
+        cls.scoped_hr = make_user("exp-scoped-hr")
+        make_employee(
+            company=cls.home, email="exp-scoped-hr@test.horilla", user=cls.scoped_hr
+        )
+        for company in (cls.home, cls.make_third_company()):
+            CompanyGroupAssignment.objects.create(
+                user=cls.scoped_hr, company=company, group=reviewers
+            )
+
+    @classmethod
+    def make_third_company(cls):
+        # A second assigned company, so "All my companies" is available.
+        return make_company("Third Expense Co")
+
+    def login_scoped_hr(self, selected):
+        self.as_user(self.scoped_hr)
+        session = self.client.session
+        session["selected_company"] = selected
+        session.save()
+
+    def test_reviewer_handles_only_their_companies(self):
+        mine = self.submit(vendor="Mine")
+        theirs = Expense.objects.create(
+            employee_id=self.outsider,
+            expense_date=date.today(),
+            vendor="Theirs",
+            description="Elsewhere",
+            amount=70,
+        )
+        for selected in ("all", str(self.home.pk)):
+            with self.subTest(selected=selected):
+                self.login_scoped_hr(selected)
+                queue = self.client.get(reverse("expense-review"))
+                self.assertEqual(
+                    [e.vendor for e in queue.context["expenses"]], ["Mine"]
+                )
+                log = self.client.get(reverse("expense-log"))
+                self.assertNotContains(log, "Theirs")
+                detail = reverse("expense-detail", args=[theirs.pk])
+                self.assertEqual(self.client.get(detail).status_code, 404)
+                response = self.client.post(
+                    reverse("expense-decide", args=[theirs.pk]),
+                    {"decision": "approve", "revision": theirs.current_revision()},
+                )
+                self.assertEqual(response.status_code, 404)
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.status, Expense.SUBMITTED)
+        self.login_scoped_hr(str(self.home.pk))
+        self.client.post(
+            reverse("expense-decide", args=[mine.pk]),
+            {"decision": "approve", "revision": mine.current_revision()},
+        )
+        mine.refresh_from_db()
+        self.assertEqual(mine.status, Expense.APPROVED)

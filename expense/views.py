@@ -2,12 +2,17 @@
 expense/views.py
 """
 
+import logging
 import os
+import posixpath
+import re
+from contextlib import contextmanager
 from datetime import date, timedelta
+from urllib.parse import unquote, urlsplit
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Max, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -15,6 +20,7 @@ from django.utils.translation import gettext_lazy as _
 from django.utils.translation import gettext_noop
 from django.views.decorators.http import require_POST
 
+from expense.access import hr_company_scope, within_scope
 from expense.models import Expense, ExpenseProof, ExpenseReview
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
@@ -40,6 +46,10 @@ ALLOWED_EXTENSIONS = {
 }
 REVIEW_PERM = "expense.change_expense"
 REVIEW_NOTE_MAX = 500
+# Largest value the amount column (PositiveIntegerField) holds.
+MAX_AMOUNT = 2147483647
+
+logger = logging.getLogger(__name__)
 
 
 def _get_employee(request):
@@ -49,13 +59,14 @@ def _get_employee(request):
         return None
 
 
-def _can_view_all(user):
-    """HR who see every employee's expenses (the Expense Log rule)."""
-    return (
-        user.is_superuser
-        or user.has_perm("expense.view_expense")
-        or user.has_perm(REVIEW_PERM)
-    )
+def _in_scope(expense_id, scope):
+    """True if the expense belongs to a company in ``scope``."""
+    return within_scope(Expense.objects.filter(pk=expense_id), scope).exists()
+
+
+def _can_review(user, expense):
+    """The user holds the review permission in the expense owner's company."""
+    return _in_scope(expense.pk, hr_company_scope(user, "change_expense"))
 
 
 def _visible_expense(request, expense_id):
@@ -65,25 +76,46 @@ def _visible_expense(request, expense_id):
     )
     if expense is None:
         raise Http404
-    employee = _get_employee(request)
-    if not (_can_view_all(request.user) or expense.employee_id == employee):
+    if expense.employee_id == _get_employee(request):
+        return expense
+    scope = hr_company_scope(request.user, "view_expense", "change_expense")
+    if not _in_scope(expense.pk, scope):
         raise Http404
     return expense
 
 
 def _safe_next(url):
-    """Only a path inside the expense pages may be used to send people back."""
+    """
+    Only a page inside the expense module may be used to send people back.
+    The path is checked as the browser will read it: decoded, with no "." or
+    ".." step that could climb out of /expense/.
+    """
     url = url or ""
-    if url.startswith("/expense/") and "//" not in url and "\\" not in url:
-        return url
-    return ""
+    if not url.isprintable():
+        return ""
+    parts = urlsplit(url)
+    path = unquote(parts.path)
+    if (
+        parts.scheme
+        or parts.netloc
+        or not path.startswith("/expense/")
+        or "//" in path
+        or "\\" in path
+        or posixpath.normpath(path).rstrip("/") != path.rstrip("/")
+    ):
+        return ""
+    return url
 
 
 def _log(expense, action, user, note=""):
+    employee = getattr(user, "employee_get", None)
     ExpenseReview.objects.create(
         expense=expense,
         action=action,
         actor=user,
+        actor_name=(employee.get_full_name() if employee else user.get_username())[
+            :150
+        ],
         note=note,
         snapshot=expense.snapshot(),
     )
@@ -126,9 +158,13 @@ def _read_form(request, existing_proofs=0):
     elif len(values["description"]) > 500:
         errors["description"] = _("Maximum 500 characters.")
 
+    # Only ASCII digits: isdigit() also accepts characters such as "²" that
+    # int() cannot read.
     amount = None
-    if not values["amount"].isdigit() or int(values["amount"]) <= 0:
+    if not re.fullmatch(r"[0-9]+", values["amount"]) or int(values["amount"]) <= 0:
         errors["amount"] = _("Enter a whole number greater than zero, no decimals.")
+    elif int(values["amount"]) > MAX_AMOUNT:
+        errors["amount"] = _("This amount is too large.")
     else:
         amount = int(values["amount"])
 
@@ -159,11 +195,34 @@ def _read_form(request, existing_proofs=0):
     return values, errors, cleaned, files
 
 
-def _save_proofs(expense, files):
+@contextmanager
+def _atomic_with_proofs():
+    """
+    A transaction that also removes the proof files it stored if it rolls
+    back. Files are written to storage before their rows, so a failure later
+    in the transaction would otherwise leave files no proof points to.
+    """
+    stored = []
+    try:
+        with transaction.atomic():
+            yield stored
+    except Exception:
+        storage = ExpenseProof._meta.get_field("file").storage
+        for name in stored:
+            try:
+                storage.delete(name)
+            except Exception:
+                logger.exception("Could not remove expense proof file %s", name)
+        raise
+
+
+def _save_proofs(expense, files, stored):
+    """Save the new proof files, recording each stored name in ``stored``."""
     for item in files:
-        ExpenseProof.objects.create(
-            expense=expense, file=item, original_name=item.name[:255]
-        )
+        proof = ExpenseProof(expense=expense, original_name=item.name[:255])
+        proof.file.save(item.name, item, save=False)
+        stored.append(proof.file.name)
+        proof.save()
 
 
 @login_required
@@ -181,11 +240,11 @@ def expense_submit(request):
             errors["general"] = _("Your employee profile is missing.")
 
         if not errors:
-            with transaction.atomic():
+            with _atomic_with_proofs() as stored:
                 expense = Expense.objects.create(
                     employee_id=employee, status=Expense.SUBMITTED, **cleaned
                 )
-                _save_proofs(expense, files)
+                _save_proofs(expense, files, stored)
                 _log(expense, ExpenseReview.SUBMITTED, request.user)
             messages.success(request, _("Expense submitted."))
             return redirect("expense-log")
@@ -222,42 +281,63 @@ def expense_edit(request, expense_id):
         "amount": expense.amount,
     }
     errors = {}
-    existing_proofs = list(expense.proofs.all())
     if request.method == "POST":
         values, errors, cleaned, files = _read_form(
-            request, existing_proofs=len(existing_proofs)
+            request, existing_proofs=expense.proofs.count()
         )
         if not errors:
-            with transaction.atomic():
-                # Lock the row and check again: HR may have decided meanwhile.
+            with _atomic_with_proofs() as stored:
+                # Lock the row and check again: HR may have acted meanwhile.
                 locked = Expense.objects.select_for_update().get(pk=expense.pk)
                 if not locked.is_editable:
                     messages.info(
                         request, _("This expense was reviewed before your change.")
                     )
                     return redirect("expense-detail", expense_id=expense.pk)
-                was_rejected = locked.status == Expense.REJECTED
-                for field, value in cleaned.items():
-                    setattr(locked, field, value)
-                locked.status = Expense.SUBMITTED
-                locked.save()
-                _save_proofs(locked, files)
-                _log(
-                    locked,
+                if str(locked.current_revision()) != request.POST.get("revision"):
+                    # The form was opened before a later edit or a rejection.
+                    # Show the expense as it is now, with any new note.
+                    errors["general"] = _(
+                        "This expense changed while you were editing it. Check "
+                        "it below, then save again. Attach any new files again."
+                    )
+                elif locked.proofs.count() + len(files) > MAX_FILES:
+                    errors["proofs"] = _("You can upload up to 10 files.")
+                else:
+                    rejection = (
+                        locked.reviews.filter(action=ExpenseReview.REJECTED).last()
+                        if locked.status == Expense.REJECTED
+                        else None
+                    )
+                    for field, value in cleaned.items():
+                        setattr(locked, field, value)
+                    locked.status = Expense.SUBMITTED
+                    locked.save()
+                    _save_proofs(locked, files, stored)
+                    _log(
+                        locked,
+                        (
+                            ExpenseReview.RESUBMITTED
+                            if rejection
+                            else ExpenseReview.EDITED
+                        ),
+                        request.user,
+                    )
+                    if rejection:
+                        _notify_reviewer_of_resubmission(request, locked, rejection)
+            if not errors:
+                messages.success(
+                    request,
                     (
-                        ExpenseReview.RESUBMITTED
-                        if was_rejected
-                        else ExpenseReview.EDITED
+                        _("Expense resubmitted for review.")
+                        if rejection
+                        else _("Expense updated.")
                     ),
-                    request.user,
                 )
-            if was_rejected:
-                _notify_reviewer_of_resubmission(request, locked)
-                messages.success(request, _("Expense resubmitted for review."))
-            else:
-                messages.success(request, _("Expense updated."))
-            return redirect("expense-detail", expense_id=expense.pk)
+                return redirect("expense-detail", expense_id=expense.pk)
+            expense.refresh_from_db()
 
+    existing_proofs = list(expense.proofs.all())
     return render(
         request,
         "expense/expense_form.html",
@@ -266,6 +346,7 @@ def expense_edit(request, expense_id):
             "errors": errors,
             "today": date.today().isoformat(),
             "expense": expense,
+            "revision": expense.current_revision(),
             "existing_proofs": existing_proofs,
             "max_new_files": MAX_FILES - len(existing_proofs),
             "last_rejection": expense.reviews.filter(
@@ -275,10 +356,9 @@ def expense_edit(request, expense_id):
     )
 
 
-def _notify_reviewer_of_resubmission(request, expense):
+def _notify_reviewer_of_resubmission(request, expense, rejection):
     """Tell the HR person who rejected it that the expense is back."""
-    rejection = expense.reviews.filter(action=ExpenseReview.REJECTED).last()
-    if rejection is None or rejection.actor_id is None:
+    if rejection.actor_id is None:
         return
     notify.send(
         request.user.employee_get,
@@ -296,7 +376,7 @@ def expense_detail(request, expense_id):
     """
     expense = _visible_expense(request, expense_id)
     is_owner = expense.employee_id == _get_employee(request)
-    can_review = request.user.has_perm(REVIEW_PERM)
+    can_review = _can_review(request.user, expense)
     return render(
         request,
         "expense/expense_detail.html",
@@ -316,6 +396,7 @@ def expense_detail(request, expense_id):
                 and not request.user.is_superuser
                 and expense.status == Expense.SUBMITTED
             ),
+            "revision": expense.current_revision(),
             "next": _safe_next(request.GET.get("next")),
         },
     )
@@ -336,16 +417,20 @@ def expense_review(request):
     ]
     if status not in {key for key, _label in tabs}:
         status = Expense.SUBMITTED
-    expenses = (
-        Expense.objects.filter(status=status)
-        .select_related("employee_id")
+    # Only expenses of employees in companies where this user may review.
+    in_scope = within_scope(
+        Expense.objects.all(), hr_company_scope(request.user, "change_expense")
+    )
+    counts = {key: in_scope.filter(status=key).count() for key, _label in tabs}
+    expenses = in_scope.filter(status=status)
+    total = expenses.aggregate(total=Sum("amount"))["total"] or 0
+    expenses = list(
+        expenses.select_related("employee_id")
         .prefetch_related("proofs")
+        .annotate(revision=Max("reviews__id"))
         .order_by("created_at", "id")
     )
-    counts = {key: Expense.objects.filter(status=key).count() for key, _label in tabs}
     me = _get_employee(request)
-    total = expenses.aggregate(total=Sum("amount"))["total"] or 0
-    expenses = list(expenses)
     for expense in expenses:
         # Nobody but a superuser decides their own expense.
         expense.can_quick_approve = status == Expense.SUBMITTED and (
@@ -396,11 +481,19 @@ def expense_decide(request, expense_id):
             .filter(pk=expense_id)
             .first()
         )
-        if expense is None:
+        # Only in a company where this user holds the review permission.
+        if expense is None or not _can_review(request.user, expense):
             raise Http404
         if expense.status != Expense.SUBMITTED:
             messages.info(request, _("This expense was already reviewed."))
             return back
+        if str(expense.current_revision()) != request.POST.get("revision"):
+            # The employee changed it after this page was opened.
+            messages.warning(
+                request,
+                _("This expense changed since you opened it. Check it, then decide."),
+            )
+            return redirect("expense-detail", expense_id=expense_id)
         if (
             expense.employee_id == _get_employee(request)
             and not request.user.is_superuser
@@ -416,20 +509,23 @@ def expense_decide(request, expense_id):
             request.user,
             note,
         )
-
-    recipient = expense.employee_id.employee_user_id
-    if recipient is not None:
-        notify.send(
-            request.user.employee_get,
-            recipient=recipient,
-            verb=(
-                gettext_noop("Your expense was approved.")
-                if approved
-                else gettext_noop("Your expense was rejected. See the note to fix it.")
-            ),
-            redirect=reverse("expense-detail", args=[expense.pk]),
-            icon="checkmark" if approved else "close",
-        )
+        # In the same transaction: the decision and its notice are saved
+        # together, or neither is and HR can simply try again.
+        recipient = expense.employee_id.employee_user_id
+        if recipient is not None:
+            notify.send(
+                request.user.employee_get,
+                recipient=recipient,
+                verb=(
+                    gettext_noop("Your expense was approved.")
+                    if approved
+                    else gettext_noop(
+                        "Your expense was rejected. See the note to fix it."
+                    )
+                ),
+                redirect=reverse("expense-detail", args=[expense.pk]),
+                icon="checkmark" if approved else "close",
+            )
     messages.success(
         request, _("Expense approved.") if approved else _("Expense rejected.")
     )
@@ -459,10 +555,13 @@ def expense_log(request):
         .select_related("employee_id")
         .prefetch_related("proofs")
     )
-    can_view_all = request.user.is_superuser or request.user.has_perm(
-        "expense.view_expense"
-    )
-    if not can_view_all:
+    # HR see every employee's expenses, in the companies where they hold the
+    # view permission; everyone else sees only their own.
+    scope = hr_company_scope(request.user, "view_expense")
+    can_view_all = scope is None or bool(scope)
+    if can_view_all:
+        expenses = within_scope(expenses, scope)
+    else:
         employee = _get_employee(request)
         expenses = (
             expenses.filter(employee_id=employee) if employee else expenses.none()

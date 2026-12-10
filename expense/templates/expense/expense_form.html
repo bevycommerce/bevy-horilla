@@ -27,6 +27,7 @@
             <h2 style="font-size: 20px; font-weight: 600; margin-bottom: 14px">{% if expense %}{% trans "Edit Expense" %}{% else %}{% trans "Expense Submission" %}{% endif %}</h2>
             <form method="post" enctype="multipart/form-data" hx-boost="false" action="{% if expense %}{% url 'expense-edit' expense.pk %}{% else %}{% url 'expense-submit' %}{% endif %}">
                 {% csrf_token %}
+                {% if expense %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
                 {% if expense.status == "rejected" and last_rejection %}
                     <div class="exp-card exp-note">
                         <div class="exp-label">{% trans "HR rejected this expense" %}</div>

@@ -81,6 +81,7 @@
                                             {% csrf_token %}
                                             <input type="hidden" name="decision" value="approve">
                                             <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <input type="hidden" name="revision" value="{{ expense.revision|default_if_none:0 }}">
                                             <button type="submit" class="exp-btn exp-btn-approve">{% trans "Approve" %}</button>
                                         </form>
                                     {% endif %}

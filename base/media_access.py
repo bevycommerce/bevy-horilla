@@ -119,11 +119,16 @@ def _owned(viewer, employee_id, *perms):
 
 
 def _expense_proof(viewer, proof):
-    # Same people as the Expense Log: the owner, or whoever sees every expense.
-    # Reporting managers do not see their team's expenses there, so not here.
-    return viewer.has_any_perm(
-        "expense.view_expense", "expense.change_expense"
-    ) or viewer.is_employee(proof.expense.employee_id_id)
+    # Same people as the expense pages: the owner, or HR who hold an expense
+    # permission in the owner's company. Reporting managers do not see their
+    # team's expenses there, so not here.
+    if viewer.is_employee(proof.expense.employee_id_id):
+        return True
+    from expense.access import hr_company_scope, within_scope
+
+    scope = hr_company_scope(viewer.user, "view_expense", "change_expense")
+    expenses = _model("expense.Expense")._base_manager.filter(pk=proof.expense_id)
+    return within_scope(expenses, scope).exists()
 
 
 def _document(viewer, document):

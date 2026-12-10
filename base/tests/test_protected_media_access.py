@@ -142,6 +142,42 @@ class ExpenseProofTests(MediaAccessBase):
         # The Expense Log does not show a manager their team's expenses.
         self.assertHidden(self.manager_user, self.name)
 
+    def test_other_spellings_of_the_path_are_judged_as_the_stored_file(self):
+        # "a//b" opens the same file as "a/b"; it must not escape the rule.
+        for name in ("expense//proofs/receipt.pdf", "expense/proofs//receipt.pdf"):
+            with self.subTest(name=name):
+                self.assertHidden(self.stranger_user, name)
+        self.assertServed(self.owner_user, "expense//proofs/receipt.pdf")
+
+    def test_permission_counts_only_in_the_company_it_was_given_for(self):
+        from django.contrib.auth.models import Group
+
+        from base.models import CompanyGroupAssignment
+
+        reviewers = Group.objects.create(name="Expense reviewers (media test)")
+        reviewers.permissions.add(
+            Permission.objects.get(
+                content_type__app_label="expense", codename="view_expense"
+            )
+        )
+        elsewhere = make_company("Elsewhere Co")
+        outside_hr = make_user("media-hr-elsewhere")
+        make_employee(
+            company=elsewhere, email="media-hr-elsewhere@test.horilla", user=outside_hr
+        )
+        CompanyGroupAssignment.objects.create(
+            user=outside_hr, company=elsewhere, group=reviewers
+        )
+        self.assertHidden(outside_hr, self.name)
+        CompanyGroupAssignment.objects.create(
+            user=outside_hr, company=self.company, group=reviewers
+        )
+        session = self.client.session
+        session["selected_company"] = "all"
+        session.save()
+        response = self.client.get(f"/media/{self.name}")
+        self.assertEqual(response.status_code, 200)
+
     def test_view_or_change_expense_permission(self):
         for perm in ("expense.view_expense", "expense.change_expense"):
             with self.subTest(perm=perm):

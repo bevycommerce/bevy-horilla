@@ -16,6 +16,9 @@ class LegacyBackfillTests(TransactionTestCase):
     after = [("expense", "0002_expense_status_expensereview")]
 
     def setUp(self):
+        # Registered before the downgrade, so the schema comes back even if
+        # the rest of setUp fails (tearDown would not run then).
+        self.addCleanup(self.migrate_to_latest)
         executor = MigrationExecutor(connection)
         executor.migrate(self.before)
         old_apps = executor.loader.project_state(self.before).apps
@@ -41,7 +44,8 @@ class LegacyBackfillTests(TransactionTestCase):
         executor.migrate(self.after)
         self.new_apps = executor.loader.project_state(self.after).apps
 
-    def tearDown(self):
+    @staticmethod
+    def migrate_to_latest():
         executor = MigrationExecutor(connection)
         executor.loader.build_graph()
         executor.migrate(executor.loader.graph.leaf_nodes())

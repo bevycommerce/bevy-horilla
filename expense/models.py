@@ -84,6 +84,13 @@ class Expense(models.Model):
             "proof_ids": sorted(self.proofs.values_list("id", flat=True)),
         }
 
+    def current_revision(self):
+        """
+        Id of the latest history entry. Every edit and decision adds one, so a
+        form that sends back an older value was opened before that change.
+        """
+        return self.reviews.order_by("-id").values_list("id", flat=True).first() or 0
+
 
 class ExpenseProof(models.Model):
     """
@@ -121,8 +128,10 @@ class ExpenseReview(models.Model):
         (REJECTED, _("Rejected")),
     ]
 
+    # PROTECT: an expense with review history cannot be deleted, so the
+    # history cannot disappear with it.
     expense = models.ForeignKey(
-        Expense, on_delete=models.CASCADE, related_name="reviews"
+        Expense, on_delete=models.PROTECT, related_name="reviews"
     )
     action = models.CharField(max_length=12, choices=ACTION_CHOICES)
     actor = models.ForeignKey(
@@ -131,6 +140,9 @@ class ExpenseReview(models.Model):
         null=True,
         related_name="expense_reviews",
     )
+    # Who acted, as their name read when they acted: kept if the account is
+    # later deleted and ``actor`` is cleared.
+    actor_name = models.CharField(max_length=150, blank=True, default="")
     note = models.TextField(blank=True, default="")
     snapshot = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)

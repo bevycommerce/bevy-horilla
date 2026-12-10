@@ -64,12 +64,14 @@
                         {% csrf_token %}
                         <input type="hidden" name="decision" value="approve">
                         <input type="hidden" name="next" value="{{ next }}">
+                        <input type="hidden" name="revision" value="{{ revision }}">
                         <button type="submit" class="exp-btn exp-btn-approve">{% trans "Approve" %}</button>
                     </form>
                     <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false">
                         {% csrf_token %}
                         <input type="hidden" name="decision" value="reject">
                         <input type="hidden" name="next" value="{{ next }}">
+                        <input type="hidden" name="revision" value="{{ revision }}">
                         <label for="exp-note" class="exp-muted">{% trans "To reject, tell the employee what to fix (required, they will see this):" %}</label>
                         <textarea class="exp-textarea" id="exp-note" name="note" maxlength="500" required></textarea>
                         <button type="submit" class="exp-btn exp-btn-reject" style="margin-top: 8px">{% trans "Reject" %}</button>
@@ -85,7 +87,7 @@
                     <ul class="exp-timeline">
                         {% for review in reviews %}
                             <li class="exp-{{ review.action }}">
-                                <div><strong>{{ review.get_action_display }}</strong> · {% firstof review.actor.employee_get.get_full_name review.actor.username _("Deleted user") %}</div>
+                                <div><strong>{{ review.get_action_display }}</strong> · {% firstof review.actor_name review.actor.employee_get.get_full_name review.actor.username _("Deleted user") %}</div>
                                 <div class="exp-muted">{{ review.created_at|date:"d M Y H:i" }} · {% trans "Amount" %} {{ review.snapshot.amount }}</div>
                                 {% if review.note %}<div class="exp-note-text">{{ review.note }}</div>{% endif %}
                             </li>

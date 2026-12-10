@@ -119,6 +119,7 @@ from base.forms import (
     find_reset_user,
 )
 from base.import_template_data import import_template_frame, write_import_xlsx
+from base.media_access import may_download
 from base.methods import (
     check_chart_permission,
     check_manager,
@@ -8834,9 +8835,6 @@ def protected_media(request, path):
         # safe_join raises ValueError if traversal detected
         raise Http404("Invalid file path")
 
-    if not os.path.exists(media_path) or not os.path.isfile(media_path):
-        raise Http404("File not found")
-
     # Uploads never produce dot-files or dot-directories, but the Docker
     # entrypoint persists the generated SECRET_KEY at media/.generated_secret_key
     # so it survives restarts. Serving it would let any logged-in user forge
@@ -8844,16 +8842,37 @@ def protected_media(request, path):
     if any(part.startswith(".") for part in path.split("/")):
         raise Http404("File not found")
 
-    is_public_asset = any(path.startswith(prefix) for prefix in public_media_prefixes)
+    # Decide on the path of the file that would be served, not the requested
+    # spelling: "a//b.pdf" opens "a/b.pdf", and only "a/b.pdf" matches the
+    # name stored on its record.
+    stored_path = os.path.relpath(
+        media_path, os.path.abspath(settings.MEDIA_ROOT)
+    ).replace(os.sep, "/")
 
-    if not is_public_asset:
-        jwt_user = is_jwt_token_valid(request.META.get("HTTP_AUTHORIZATION", ""))
-        if not request.user.is_authenticated and not jwt_user:
+    is_public_asset = any(
+        stored_path.startswith(prefix) for prefix in public_media_prefixes
+    )
+
+    # Sign-in is checked before the file is looked up, so a signed-out visitor
+    # gets the same answer for a file that exists and one that does not.
+    viewer = request.user
+    if not is_public_asset and not viewer.is_authenticated:
+        # The mobile app sends a JWT instead of a session cookie.
+        viewer = is_jwt_token_valid(request.META.get("HTTP_AUTHORIZATION", ""))
+        if not viewer:
             messages.error(
                 request,
                 "You must be logged in or provide a valid token to access this file.",
             )
             return redirect("login")
+
+    if not os.path.exists(media_path) or not os.path.isfile(media_path):
+        raise Http404("File not found")
+
+    # Private employee and candidate files go only to the people who may see
+    # the record that holds them. A refusal looks like a missing file.
+    if not is_public_asset and not may_download(request, stored_path, viewer):
+        raise Http404("File not found")
 
     # Determine the content type from the extension and decide whether the
     # browser may render it inline. User-uploaded content that browsers treat

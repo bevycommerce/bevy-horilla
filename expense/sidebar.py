@@ -17,4 +17,14 @@ SUBMENUS = [
         "menu": _("Expense Log"),
         "redirect": reverse_lazy("expense-log"),
     },
+    {
+        "menu": _("Review Expenses"),
+        "redirect": reverse_lazy("expense-review"),
+        "accessibility": "expense.sidebar.review_accessibility",
+    },
 ]
+
+
+def review_accessibility(request, submenu, user_perms, *args, **kwargs):
+    """Only HR who may approve or reject expenses see the review queue."""
+    return request.user.has_perm("expense.change_expense")

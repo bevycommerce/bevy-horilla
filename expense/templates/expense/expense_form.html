@@ -18,12 +18,22 @@
         .exp-files { margin-top: 8px; font-size: 13px; color: #333; overflow-wrap: anywhere; }
         .exp-card { overflow-wrap: anywhere; }
         .exp-submit { height: 38px; padding: 0 22px; border: 0; border-radius: 5px; background: #e54f38; color: #fff; font-size: 14px; cursor: pointer; }
+        .exp-note { border-left: 4px solid #d93025; }
+        .exp-note-text { font-size: 14px; color: #202124; white-space: pre-line; margin-top: 6px; }
+        .exp-existing a { display: block; color: #e9910d; font-size: 13px; }
     </style>
     <div class="oh-wrapper">
         <div class="exp-wrap">
-            <h2 style="font-size: 20px; font-weight: 600; margin-bottom: 14px">{% trans "Expense Submission" %}</h2>
-            <form method="post" enctype="multipart/form-data" hx-boost="false" action="{% url 'expense-submit' %}">
+            <h2 style="font-size: 20px; font-weight: 600; margin-bottom: 14px">{% if expense %}{% trans "Edit Expense" %}{% else %}{% trans "Expense Submission" %}{% endif %}</h2>
+            <form method="post" enctype="multipart/form-data" hx-boost="false" action="{% if expense %}{% url 'expense-edit' expense.pk %}{% else %}{% url 'expense-submit' %}{% endif %}">
                 {% csrf_token %}
+                {% if expense.status == "rejected" and last_rejection %}
+                    <div class="exp-card exp-note">
+                        <div class="exp-label">{% trans "HR rejected this expense" %}</div>
+                        <div class="exp-note-text">{{ last_rejection.note }}</div>
+                        <div class="exp-small">{% trans "Fix what the note asks for, then resubmit. HR will review it again." %}</div>
+                    </div>
+                {% endif %}
                 {% if errors.general %}<div class="exp-card exp-error"><div class="exp-msg">{{ errors.general }}</div></div>{% endif %}
 
                 <div class="exp-card{% if errors.expense_date %} exp-error{% endif %}">
@@ -53,8 +63,16 @@
                 </div>
 
                 <div class="exp-card{% if errors.proofs %} exp-error{% endif %}">
-                    <label class="exp-label">{% trans "Proof of Purchase" %} <span class="exp-req">*</span></label>
-                    <div class="exp-help">{% trans "Upload a file that shows proof of the expense (screenshot, picture etc)" %}</div>
+                    <label class="exp-label">{% trans "Proof of Purchase" %}{% if not expense %} <span class="exp-req">*</span>{% endif %}</label>
+                    {% if existing_proofs %}
+                        <div class="exp-help">{% trans "Already attached (kept with the expense):" %}</div>
+                        <div class="exp-existing">
+                            {% for proof in existing_proofs %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% endfor %}
+                        </div>
+                        <div class="exp-help">{% trans "You can add more files if HR asked for them." %}</div>
+                    {% else %}
+                        <div class="exp-help">{% trans "Upload a file that shows proof of the expense (screenshot, picture etc)" %}</div>
+                    {% endif %}
                     <div class="exp-small">{% trans "Upload up to 10 supported files: PDF, document, image, or spreadsheet. Max 10 MB per file." %}</div>
                     <label class="exp-file-btn" for="exp-proofs"><i class="fa-solid fa-arrow-up-from-bracket"></i> {% trans "Add file" %}</label>
                     <input type="file" id="exp-proofs" name="proofs" multiple style="display: none" accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.xls,.xlsx,.csv,.ods" />
@@ -63,8 +81,13 @@
                 </div>
 
                 <div style="display: flex; gap: 10px; align-items: center">
-                    <button type="submit" class="exp-submit">{% trans "Submit" %}</button>
-                    <a href="{% url 'expense-log' %}" style="font-size: 13px; color: #666">{% trans "View Expense Log" %}</a>
+                    {% if expense %}
+                        <button type="submit" class="exp-submit">{% if expense.status == "rejected" %}{% trans "Resubmit for review" %}{% else %}{% trans "Save changes" %}{% endif %}</button>
+                        <a href="{% url 'expense-detail' expense.pk %}" style="font-size: 13px; color: #666">{% trans "Cancel" %}</a>
+                    {% else %}
+                        <button type="submit" class="exp-submit">{% trans "Submit" %}</button>
+                        <a href="{% url 'expense-log' %}" style="font-size: 13px; color: #666">{% trans "View Expense Log" %}</a>
+                    {% endif %}
                 </div>
             </form>
         </div>
@@ -76,12 +99,12 @@
             if (!input || !box) return;
             input.addEventListener("change", function () {
                 var names = [];
-                var tooMany = input.files.length > 10;
+                var tooMany = input.files.length > {{ max_new_files }};
                 for (var i = 0; i < input.files.length; i++) {
                     var mb = (input.files[i].size / 1048576).toFixed(1);
                     names.push(input.files[i].name + " (" + mb + " MB)");
                 }
-                box.textContent = tooMany ? "Maximum 10 files allowed." : names.join(", ");
+                box.textContent = tooMany ? "Maximum 10 files in total." : names.join(", ");
             });
         })();
     </script>

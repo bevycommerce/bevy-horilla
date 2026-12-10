@@ -1,0 +1,98 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "expense/_styles.html" %}
+    <style>
+        .exp-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+        .exp-tab { padding: 6px 14px; border-radius: 999px; border: 1px solid #e5e5e5; font-size: 13px; color: #444; }
+        .exp-tab.exp-tab-on { background: #e54f38; border-color: #e54f38; color: #fff; }
+        .exp-log-box { overflow-x: auto; border: 1px solid #ebebeb; border-radius: 6px; }
+        .exp-log { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .exp-log th { padding: 10px 12px; background: #f5f5f5; text-align: left; }
+        .exp-log td { padding: 10px 12px; border-top: 1px solid #ebebeb; overflow-wrap: anywhere; vertical-align: top; }
+        .exp-log .exp-log-desc { max-width: 280px; white-space: pre-line; }
+        .exp-log .exp-log-proof a { display: block; color: #e9910d; }
+        .exp-log .exp-log-empty { padding: 24px; text-align: center; color: #888; }
+        .exp-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .exp-btn { display: inline-block; height: 30px; line-height: 30px; padding: 0 12px; border: 0; border-radius: 5px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+        .exp-btn-approve { background: #1e8e3e; color: #fff; }
+        .exp-btn-open { background: rgb(233 145 13 / 10%); color: #e9910d; }
+        @media (max-width: 640px) {
+            .exp-log-box { overflow-x: visible; border: 0; }
+            .exp-log thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+            .exp-log, .exp-log tbody, .exp-log tr, .exp-log td { display: block; width: 100%; }
+            .exp-log tr { margin-bottom: 12px; padding: 6px 12px; border: 1px solid #ebebeb; border-radius: 8px; }
+            .exp-log td { display: flex; gap: 12px; padding: 6px 0; border-top: 0; }
+            .exp-log td + td { border-top: 1px solid #f2f2f2; }
+            .exp-log td::before { content: attr(data-label); flex: 0 0 96px; color: #888; }
+            .exp-log td.exp-log-name { font-weight: 600; }
+            .exp-log td.exp-log-name::before, .exp-log td.exp-log-empty::before { content: none; }
+            .exp-log td.exp-log-empty { display: block; }
+            .exp-log .exp-log-desc { max-width: none; }
+        }
+    </style>
+    <div class="oh-wrapper">
+        <div style="margin: 16px 0">
+            <h2 style="font-size: 18px; font-weight: 600">{% trans "Review Expenses" %}</h2>
+            <p style="font-size: 12px; color: #888; margin-top: 2px">{% trans "Approve an expense, or open it to reject with a note the employee will see." %}</p>
+        </div>
+
+        <div class="exp-tabs">
+            {% for key, label, count in tabs %}
+                <a class="exp-tab{% if key == status %} exp-tab-on{% endif %}" href="?status={{ key }}">{{ label }} ({{ count }})</a>
+            {% endfor %}
+        </div>
+
+        <div style="display: flex; gap: 24px; margin-bottom: 12px; font-size: 13px">
+            <div><span style="color: #888">{% trans "Expenses" %}:</span> <strong>{{ expenses|length }}</strong></div>
+            <div><span style="color: #888">{% trans "Total amount" %}:</span> <strong>{{ total }}</strong></div>
+        </div>
+
+        <div class="exp-log-box">
+            <table class="exp-log" role="table" aria-label="{% trans 'Review Expenses' %}">
+                <thead role="rowgroup">
+                    <tr role="row">
+                        <th role="columnheader">{% trans "Employee" %}</th>
+                        <th role="columnheader">{% trans "Expense Date" %}</th>
+                        <th role="columnheader">{% trans "Vendor / Company" %}</th>
+                        <th role="columnheader">{% trans "Description" %}</th>
+                        <th role="columnheader">{% trans "Amount" %}</th>
+                        <th role="columnheader">{% trans "Proof" %}</th>
+                        <th role="columnheader">{% trans "Submitted" %}</th>
+                        <th role="columnheader">{% trans "Action" %}</th>
+                    </tr>
+                </thead>
+                <tbody role="rowgroup">
+                    {% for expense in expenses %}
+                        <tr role="row">
+                            <td role="cell" class="exp-log-name" data-label="{% trans 'Employee' %}">{{ expense.employee_id.get_full_name }}</td>
+                            <td role="cell" data-label="{% trans 'Expense Date' %}">{{ expense.expense_date|date:"d M Y" }}</td>
+                            <td role="cell" data-label="{% trans 'Vendor / Company' %}">{{ expense.vendor }}</td>
+                            <td role="cell" class="exp-log-desc" data-label="{% trans 'Description' %}">{{ expense.description }}</td>
+                            <td role="cell" data-label="{% trans 'Amount' %}">{{ expense.amount }}</td>
+                            <td role="cell" class="exp-log-proof" data-label="{% trans 'Proof' %}">
+                                <div>{% for proof in expense.proofs.all %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% empty %}-{% endfor %}</div>
+                            </td>
+                            <td role="cell" data-label="{% trans 'Submitted' %}">{{ expense.created_at|date:"d M Y H:i" }}</td>
+                            <td role="cell" data-label="{% trans 'Action' %}">
+                                <div class="exp-actions">
+                                    {% if expense.can_quick_approve %}
+                                        <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="decision" value="approve">
+                                            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                            <button type="submit" class="exp-btn exp-btn-approve">{% trans "Approve" %}</button>
+                                        </form>
+                                    {% endif %}
+                                    <a class="exp-btn exp-btn-open" href="{% url 'expense-detail' expense.pk %}?next={{ request.get_full_path|urlencode }}">{% trans "Open" %}</a>
+                                </div>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr role="row"><td role="cell" colspan="8" class="exp-log-empty">{% trans "Nothing here." %}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+{% endblock %}

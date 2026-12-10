@@ -28,12 +28,15 @@ class Expense(models.Model):
     SUBMITTED = "submitted"
     APPROVED = "approved"
     REJECTED = "rejected"
+    # Paid out in a payroll run that HR marked as paid.
+    PAID = "paid"
     # Recorded before the review workflow existed; never reviewed or sent on.
     LEGACY = "legacy"
     STATUS_CHOICES = [
         (SUBMITTED, _("Submitted")),
         (APPROVED, _("Approved")),
         (REJECTED, _("Rejected")),
+        (PAID, _("Paid")),
         (LEGACY, _("Recorded before review")),
     ]
     EDITABLE_STATUSES = (SUBMITTED, REJECTED)
@@ -120,12 +123,14 @@ class ExpenseReview(models.Model):
     RESUBMITTED = "resubmitted"
     APPROVED = "approved"
     REJECTED = "rejected"
+    PAID = "paid"
     ACTION_CHOICES = [
         (SUBMITTED, _("Submitted")),
         (EDITED, _("Edited")),
         (RESUBMITTED, _("Resubmitted")),
         (APPROVED, _("Approved")),
         (REJECTED, _("Rejected")),
+        (PAID, _("Paid")),
     ]
 
     # PROTECT: an expense with review history cannot be deleted, so the
@@ -160,3 +165,98 @@ class ExpenseReview(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValueError("Expense review history is append-only.")
+
+
+class PayoutRun(models.Model):
+    """
+    One payroll handoff: the approved expenses HR sends to payroll together.
+
+    Preparing a run reserves its expenses, so no other run can take them.
+    HR downloads the run's sheet for the salary workbook, and marks the run
+    paid once the money is sent; its expenses then become Paid. A run not yet
+    paid can be cancelled, which frees its expenses for a later run.
+    """
+
+    PREPARED = "prepared"
+    PAID = "paid"
+    CANCELLED = "cancelled"
+    STATUS_CHOICES = [
+        (PREPARED, _("Ready for payroll")),
+        (PAID, _("Paid")),
+        (CANCELLED, _("Cancelled")),
+    ]
+
+    period_start = models.DateField(verbose_name=_("Period from"))
+    period_end = models.DateField(verbose_name=_("Period to"))
+    status = models.CharField(
+        max_length=10, choices=STATUS_CHOICES, default=PREPARED, db_index=True
+    )
+    # Totals as prepared, kept after a cancellation frees the expenses.
+    expense_count = models.PositiveIntegerField(default=0)
+    employee_count = models.PositiveIntegerField(default=0)
+    total_amount = models.PositiveBigIntegerField(default=0)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="+",
+    )
+    created_by_name = models.CharField(max_length=150, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    # First download of the payroll sheet: after it, payroll may already hold
+    # these amounts, so cancelling asks HR to confirm.
+    downloaded_at = models.DateTimeField(null=True, blank=True)
+
+    paid_on = models.DateField(null=True, blank=True, verbose_name=_("Paid on"))
+    payment_reference = models.CharField(max_length=100, blank=True, default="")
+    closed_by_name = models.CharField(max_length=150, blank=True, default="")
+    closed_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=300, blank=True, default="")
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = _("Payroll run")
+        verbose_name_plural = _("Payroll runs")
+
+    def __str__(self):
+        return self.code
+
+    @property
+    def code(self):
+        """The run ID shown to HR and written in every sheet row."""
+        return f"EXP-{self.period_end:%Y%m}-{self.pk:04d}"
+
+
+class PayoutRunItem(models.Model):
+    """
+    One expense in a payroll run, with who it pays as they were when the run
+    was prepared. ``active`` is cleared when the run is cancelled; an expense
+    can be in only one active run, which the database enforces.
+    """
+
+    run = models.ForeignKey(PayoutRun, on_delete=models.PROTECT, related_name="items")
+    expense = models.ForeignKey(
+        Expense, on_delete=models.PROTECT, related_name="payout_items"
+    )
+    active = models.BooleanField(default=True)
+    amount = models.PositiveIntegerField()
+    employee = models.ForeignKey(
+        Employee, on_delete=models.PROTECT, related_name="expense_payout_items"
+    )
+    employee_name = models.CharField(max_length=300)
+    employee_badge = models.CharField(max_length=50, blank=True, default="")
+    employee_email = models.CharField(max_length=254, blank=True, default="")
+
+    class Meta:
+        ordering = ["employee_name", "expense__expense_date", "expense_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["expense"],
+                condition=models.Q(active=True),
+                name="expense_in_one_active_payout_run",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.run_id} {self.expense_id}"

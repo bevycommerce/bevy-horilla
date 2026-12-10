@@ -1,0 +1,91 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "expense/_payroll_styles.html" %}
+    <div class="oh-wrapper">
+        <div class="pr-wrap">
+            <div class="pr-head">
+                <div>
+                    <h2>{% trans "Preview payroll run" %}</h2>
+                    <div class="pr-sub">{% blocktrans with start=period_from|date:"d M Y" end=period_to|date:"d M Y" %}Expenses dated {{ start }} to {{ end }}{% endblocktrans %}{% if include_older %}, {% trans "plus older unpaid ones" %}{% endif %}</div>
+                </div>
+                <a href="{% url 'expense-payroll' %}" class="pr-btn pr-btn-soft">← {% trans "Change dates" %}</a>
+            </div>
+
+            {% if expenses %}
+                <div class="pr-grid">
+                    <div class="pr-stat"><div class="pr-stat-label">{% trans "Employees" %}</div><div class="pr-stat-value">{{ people|length }}</div></div>
+                    <div class="pr-stat"><div class="pr-stat-label">{% trans "Expenses" %}</div><div class="pr-stat-value">{{ expenses|length }}</div>{% if older_count %}<div class="pr-muted">{% blocktrans count counter=older_count %}{{ counter }} from before this period{% plural %}{{ counter }} from before this period{% endblocktrans %}</div>{% endif %}</div>
+                    <div class="pr-stat"><div class="pr-stat-label">{% trans "Total to reimburse" %}</div><div class="pr-stat-value">{{ total }}</div><div class="pr-muted">{% trans "local currency" %}</div></div>
+                </div>
+
+                {% if missing_email %}
+                    <div class="pr-alert pr-alert-warn">
+                        {% trans "These employees have no email in Horilla, so the salary sheet cannot match them by email. Add it on their profile, or match them by Employee ID:" %}
+                        {% for person in missing_email %}<strong>{{ person.employee_name }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}
+                    </div>
+                {% endif %}
+                {% if later_count or older_left_out %}
+                    <div class="pr-alert pr-alert-info">
+                        {% if later_count %}{% blocktrans count counter=later_count %}{{ counter }} approved expense is dated after this period and waits for the next run.{% plural %}{{ counter }} approved expenses are dated after this period and wait for the next run.{% endblocktrans %} {% endif %}
+                        {% if older_left_out %}{% blocktrans count counter=older_left_out %}{{ counter }} older approved expense is left out.{% plural %}{{ counter }} older approved expenses are left out.{% endblocktrans %}{% endif %}
+                    </div>
+                {% endif %}
+
+                <div class="pr-card-title">{% trans "Per employee (this is what goes to the salary sheet)" %}</div>
+                <div class="pr-table-box" style="margin-bottom: 18px">
+                    <table class="pr-table">
+                        <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th class="pr-num">{% trans "Reimbursement" %}</th></tr></thead>
+                        <tbody>
+                            {% for person in people %}
+                                <tr>
+                                    <td data-label="{% trans 'Employee' %}" style="font-weight: 600">{{ person.employee_name }}</td>
+                                    <td data-label="{% trans 'Employee ID' %}">{{ person.employee_badge|default:"-" }}</td>
+                                    <td data-label="{% trans 'Company Email' %}">{{ person.employee_email|default:"-" }}</td>
+                                    <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ person.count }}</td>
+                                    <td class="pr-num" data-label="{% trans 'Reimbursement' %}">{{ person.total }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                        <tfoot><tr><td colspan="3" data-label="">{% trans "Total" %}</td><td class="pr-num" data-label="{% trans 'Expenses' %}">{{ expenses|length }}</td><td class="pr-num" data-label="{% trans 'Reimbursement' %}">{{ total }}</td></tr></tfoot>
+                    </table>
+                </div>
+
+                <div class="pr-card-title">{% trans "Expenses in this run" %}</div>
+                <div class="pr-table-box" style="margin-bottom: 18px">
+                    <table class="pr-table">
+                        <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Expense Date" %}</th><th>{% trans "Vendor / Company" %}</th><th>{% trans "Description" %}</th><th class="pr-num">{% trans "Amount" %}</th></tr></thead>
+                        <tbody>
+                            {% for expense in expenses %}
+                                <tr>
+                                    <td data-label="{% trans 'Employee' %}">{{ expense.employee_id.get_full_name }}</td>
+                                    <td data-label="{% trans 'Expense Date' %}">{{ expense.expense_date|date:"d M Y" }}{% if expense.is_older %}<span class="pr-tag">{% trans "earlier" %}</span>{% endif %}</td>
+                                    <td data-label="{% trans 'Vendor / Company' %}"><a href="{% url 'expense-detail' expense.pk %}" target="_blank" rel="noopener" style="color: #202124; text-decoration: underline">{{ expense.vendor }}</a></td>
+                                    <td data-label="{% trans 'Description' %}">{{ expense.description|truncatechars:90 }}</td>
+                                    <td class="pr-num" data-label="{% trans 'Amount' %}">{{ expense.amount }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                <form method="post" action="{% url 'expense-payroll-prepare' %}" hx-boost="false" class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+                    {% csrf_token %}
+                    <input type="hidden" name="from" value="{{ period_from|date:'Y-m-d' }}">
+                    <input type="hidden" name="to" value="{{ period_to|date:'Y-m-d' }}">
+                    <input type="hidden" name="older" value="{% if include_older %}1{% else %}0{% endif %}">
+                    <input type="hidden" name="expense_ids" value="{{ expense_ids }}">
+                    <div class="pr-muted">{% trans "Creating the run reserves these expenses for this payroll. You can cancel it until it is marked paid." %}</div>
+                    <button type="submit" class="pr-btn pr-btn-primary">{% blocktrans with total=total %}Create payroll run ({{ total }}){% endblocktrans %}</button>
+                </form>
+            {% else %}
+                <div class="pr-card" style="text-align: center; padding: 36px 20px">
+                    <div style="font-size: 16px; font-weight: 600">{% trans "Nothing to pay for these dates" %}</div>
+                    <div class="pr-muted" style="margin-top: 6px">
+                        {% if later_count %}{% blocktrans count counter=later_count %}{{ counter }} approved expense is dated after this period.{% plural %}{{ counter }} approved expenses are dated after this period.{% endblocktrans %}{% else %}{% trans "Every approved expense is already in a payroll run." %}{% endif %}
+                    </div>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

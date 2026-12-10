@@ -1,0 +1,47 @@
+{% include "expense/_styles.html" %}
+<style>
+    .pr-wrap { padding: 16px 0 40px; }
+    .pr-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+    .pr-head h2 { font-size: 20px; font-weight: 600; }
+    .pr-sub { font-size: 13px; color: #777; margin-top: 2px; }
+    .pr-muted { font-size: 12px; color: #777; }
+    .pr-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .pr-stat { background: #fff; border: 1px solid #e5e5e5; border-radius: 10px; padding: 14px 16px; }
+    .pr-stat-label { font-size: 12px; color: #777; }
+    .pr-stat-value { font-size: 24px; font-weight: 600; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .pr-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 10px; padding: 18px 20px; margin-bottom: 14px; overflow-wrap: anywhere; }
+    .pr-card-title { font-weight: 600; margin-bottom: 10px; }
+    .pr-form { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+    .pr-form label { font-size: 12px; color: #666; }
+    .pr-input { display: block; height: 36px; padding: 0 8px; border: 1px solid #ddd; border-radius: 5px; font-size: 13px; }
+    .pr-check { display: flex; align-items: center; gap: 6px; height: 36px; font-size: 13px; color: #444; }
+    .pr-btn { display: inline-block; height: 36px; line-height: 36px; padding: 0 16px; border: 0; border-radius: 5px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+    .pr-btn-primary { background: #e54f38; color: #fff; }
+    .pr-btn-soft { background: rgb(233 145 13 / 10%); color: #e9910d; }
+    .pr-btn-pay { background: #1e8e3e; color: #fff; }
+    .pr-btn-danger { background: #fff; color: #c5221f; border: 1px solid #c5221f; line-height: 34px; }
+    .pr-steps { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: #444; }
+    .pr-alert { padding: 10px 14px; border-radius: 8px; font-size: 13px; margin-bottom: 12px; }
+    .pr-alert-warn { background: rgb(233 145 13 / 10%); color: #8a5300; }
+    .pr-alert-info { background: #f5f7fa; color: #444; }
+    .pr-table-box { overflow-x: auto; border: 1px solid #ebebeb; border-radius: 6px; }
+    .pr-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .pr-table th { padding: 10px 12px; background: #f5f5f5; text-align: left; white-space: nowrap; }
+    .pr-table td { padding: 10px 12px; border-top: 1px solid #ebebeb; vertical-align: top; overflow-wrap: anywhere; }
+    .pr-table .pr-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .pr-table tfoot td { font-weight: 600; background: #fafafa; }
+    .pr-table .pr-empty { padding: 24px; text-align: center; color: #888; }
+    .pr-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: #f1f1f1; color: #666; font-size: 11px; }
+    @media (max-width: 640px) {
+        .pr-table-box { overflow-x: visible; border: 0; }
+        .pr-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+        .pr-table, .pr-table tbody, .pr-table tfoot, .pr-table tr, .pr-table td { display: block; width: 100%; }
+        .pr-table tr { margin-bottom: 12px; padding: 6px 12px; border: 1px solid #ebebeb; border-radius: 8px; }
+        .pr-table td { display: flex; gap: 12px; padding: 6px 0; border-top: 0; }
+        .pr-table td + td { border-top: 1px solid #f2f2f2; }
+        .pr-table td::before { content: attr(data-label); flex: 0 0 110px; color: #888; font-weight: 400; }
+        .pr-table .pr-num { text-align: left; }
+        .pr-table td.pr-empty { display: block; }
+        .pr-table td.pr-empty::before { content: none; }
+    }
+</style>

@@ -22,6 +22,7 @@
         .exp-timeline li::before { content: ""; position: absolute; left: -7px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #ccc; }
         .exp-timeline li.exp-approved::before { background: #1e8e3e; }
         .exp-timeline li.exp-rejected::before { background: #d93025; }
+        .exp-timeline li.exp-paid::before { background: #1a73e8; }
         .exp-timeline .exp-note-text { margin-top: 6px; padding: 8px 10px; background: #fafafa; border-radius: 5px; font-size: 13px; white-space: pre-line; }
         @media (max-width: 640px) { .exp-fields { grid-template-columns: 1fr; gap: 2px; } .exp-fields dd { margin-bottom: 8px; } }
     </style>
@@ -47,6 +48,21 @@
                     </dd>
                 </dl>
             </div>
+
+            {% if payout_run %}
+                <div class="exp-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+                    <div class="exp-muted">
+                        {% if payout_run.status == "paid" %}
+                            {% blocktrans with code=payout_run.code date=payout_run.paid_on|date:"d M Y" %}Paid with payroll on {{ date }} (run {{ code }}).{% endblocktrans %}
+                        {% else %}
+                            {% blocktrans with code=payout_run.code %}Approved and included in payroll run {{ code }}. It will be paid with the next salary.{% endblocktrans %}
+                        {% endif %}
+                    </div>
+                    {% if can_open_run %}<a class="exp-btn" style="background: rgb(233 145 13 / 10%); color: #e9910d" href="{% url 'expense-payroll-run' payout_run.pk %}">{% trans "Open run" %}</a>{% endif %}
+                </div>
+            {% elif expense.status == "approved" %}
+                <div class="exp-card exp-muted">{% trans "Approved. It will be added to the next payroll run." %}</div>
+            {% endif %}
 
             {% if can_edit %}
                 <div class="exp-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">

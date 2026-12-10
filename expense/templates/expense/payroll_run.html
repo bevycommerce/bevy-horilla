@@ -1,0 +1,131 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "expense/_payroll_styles.html" %}
+    <div class="oh-wrapper">
+        <div class="pr-wrap">
+            <div class="pr-head">
+                <div>
+                    <h2>{% trans "Payroll run" %} {{ run.code }} {% include "expense/_status_badge.html" with status=run.status label=run.get_status_display %}</h2>
+                    <div class="pr-sub">
+                        {% blocktrans with start=run.period_start|date:"d M Y" end=run.period_end|date:"d M Y" %}Expenses dated {{ start }} to {{ end }}{% endblocktrans %}
+                        · {% trans "created" %} {{ run.created_at|date:"d M Y H:i" }} {% trans "by" %} {{ run.created_by_name|default:"-" }}
+                    </div>
+                </div>
+                <a href="{% url 'expense-payroll' %}" class="pr-btn pr-btn-soft">← {% trans "All runs" %}</a>
+            </div>
+
+            <div class="pr-grid">
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Employees" %}</div><div class="pr-stat-value">{{ run.employee_count }}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Expenses" %}</div><div class="pr-stat-value">{{ run.expense_count }}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total to reimburse" %}</div><div class="pr-stat-value">{{ run.total_amount }}</div><div class="pr-muted">{% trans "local currency" %}</div></div>
+            </div>
+
+            {% if run.status == "paid" %}
+                <div class="pr-alert pr-alert-info">
+                    {% blocktrans with date=run.paid_on|date:"d M Y" who=run.closed_by_name %}Paid on {{ date }}, marked by {{ who }}.{% endblocktrans %}
+                    {% if run.payment_reference %}{% trans "Reference" %}: <strong>{{ run.payment_reference }}</strong>{% endif %}
+                </div>
+            {% elif run.status == "cancelled" %}
+                <div class="pr-alert pr-alert-info">
+                    {% blocktrans with who=run.closed_by_name date=run.closed_at|date:"d M Y H:i" %}Cancelled by {{ who }} on {{ date }}. Its expenses went back to waiting for payroll.{% endblocktrans %}
+                    {% trans "Reason" %}: {{ run.cancel_reason }}
+                </div>
+            {% endif %}
+
+            {% if missing_email and run.status != "cancelled" %}
+                <div class="pr-alert pr-alert-warn">
+                    {% trans "No email in Horilla for:" %}
+                    {% for person in missing_email %}<strong>{{ person.employee_name }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}.
+                    {% trans "Match them in the salary sheet by Employee ID." %}
+                </div>
+            {% endif %}
+
+            {% if run.status != "cancelled" %}
+                <div class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+                    <div>
+                        <div class="pr-card-title" style="margin-bottom: 2px">{% trans "Download for the salary sheet" %}</div>
+                        <div class="pr-muted">
+                            {% trans "Excel has two tabs: Payroll_Summary (one row per employee) and Expenses (every expense)." %}
+                            {% if run.downloaded_at %}{% trans "First downloaded" %} {{ run.downloaded_at|date:"d M Y H:i" }}.{% endif %}
+                        </div>
+                    </div>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                        <a class="pr-btn pr-btn-primary" href="{% url 'expense-payroll-export' run.pk 'xlsx' %}" hx-boost="false">{% trans "Download Excel" %}</a>
+                        <a class="pr-btn pr-btn-soft" href="{% url 'expense-payroll-export' run.pk 'csv' %}" hx-boost="false">{% trans "Download CSV" %}</a>
+                    </div>
+                </div>
+            {% endif %}
+
+            {% if run.status == "prepared" %}
+                <div class="pr-card">
+                    <div class="pr-card-title">{% trans "Mark as paid" %}</div>
+                    <p class="pr-muted" style="margin-bottom: 10px">{% trans "Do this after the salaries with these reimbursements were sent. Every expense becomes Paid and each employee is notified. This cannot be undone." %}</p>
+                    <form method="post" action="{% url 'expense-payroll-paid' run.pk %}" hx-boost="false" class="pr-form">
+                        {% csrf_token %}
+                        <label>{% trans "Paid on" %}<input class="pr-input" type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
+                        <label>{% trans "Payment reference (optional)" %}<input class="pr-input" type="text" name="reference" maxlength="100" placeholder="{% trans 'e.g. bank batch or payroll month' %}" style="min-width: 240px"></label>
+                        {% trans "Mark this run as paid? This cannot be undone." as confirm_paid %}
+                        <button type="submit" class="pr-btn pr-btn-pay" onclick="return confirm('{{ confirm_paid|escapejs }}')">{% trans "Mark as paid" %}</button>
+                    </form>
+                </div>
+            {% endif %}
+
+            <div class="pr-card-title">{% trans "Per employee" %}</div>
+            <div class="pr-table-box" style="margin-bottom: 18px">
+                <table class="pr-table">
+                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th class="pr-num">{% trans "Reimbursement" %}</th></tr></thead>
+                    <tbody>
+                        {% for person in people %}
+                            <tr>
+                                <td data-label="{% trans 'Employee' %}" style="font-weight: 600">{{ person.employee_name }}</td>
+                                <td data-label="{% trans 'Employee ID' %}">{{ person.employee_badge|default:"-" }}</td>
+                                <td data-label="{% trans 'Company Email' %}">{{ person.employee_email|default:"-" }}</td>
+                                <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ person.count }}</td>
+                                <td class="pr-num" data-label="{% trans 'Reimbursement' %}">{{ person.total }}</td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="5" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% if items %}
+                <div class="pr-card-title">{% trans "Expenses" %}</div>
+                <div class="pr-table-box" style="margin-bottom: 18px">
+                    <table class="pr-table">
+                        <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Expense Date" %}</th><th>{% trans "Vendor / Company" %}</th><th class="pr-num">{% trans "Amount" %}</th><th>{% trans "Approved" %}</th></tr></thead>
+                        <tbody>
+                            {% for item in items %}
+                                <tr>
+                                    <td data-label="{% trans 'Employee' %}">{{ item.employee_name }}</td>
+                                    <td data-label="{% trans 'Expense Date' %}">{{ item.expense.expense_date|date:"d M Y" }}</td>
+                                    <td data-label="{% trans 'Vendor / Company' %}"><a href="{% url 'expense-detail' item.expense_id %}" style="color: #202124; text-decoration: underline">{{ item.expense.vendor }}</a></td>
+                                    <td class="pr-num" data-label="{% trans 'Amount' %}">{{ item.amount }}</td>
+                                    <td data-label="{% trans 'Approved' %}">{% if item.approval %}{{ item.approval.created_at|date:"d M Y" }} · {{ item.approval.actor_name }}{% else %}-{% endif %}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+
+            {% if run.status == "prepared" %}
+                <details class="pr-card">
+                    <summary style="cursor: pointer; color: #c5221f; font-size: 13px">{% trans "Cancel this run" %}</summary>
+                    <form method="post" action="{% url 'expense-payroll-cancel' run.pk %}" hx-boost="false" style="margin-top: 12px">
+                        {% csrf_token %}
+                        <p class="pr-muted" style="margin-bottom: 8px">{% trans "Its expenses go back to waiting for payroll, so a new run can include them." %}</p>
+                        <label class="pr-muted" for="pr-reason">{% trans "Why? (required)" %}</label>
+                        <input class="pr-input" id="pr-reason" type="text" name="reason" maxlength="300" required style="width: 100%; margin-bottom: 8px">
+                        {% if run.downloaded_at %}
+                            <label class="pr-check" style="height: auto; margin-bottom: 8px"><input type="checkbox" name="confirm" value="1" required> {% trans "This run was already downloaded. I confirm payroll will not pay it." %}</label>
+                        {% endif %}
+                        <button type="submit" class="pr-btn pr-btn-danger">{% trans "Cancel run" %}</button>
+                    </form>
+                </details>
+            {% endif %}
+        </div>
+    </div>
+{% endblock %}

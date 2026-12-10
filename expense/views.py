@@ -22,6 +22,7 @@ from django.views.decorators.http import require_POST
 
 from expense.access import hr_company_scope, within_scope
 from expense.models import Expense, ExpenseProof, ExpenseReview
+from expense.payroll import active_payout
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -398,6 +399,8 @@ def expense_detail(request, expense_id):
             ),
             "revision": expense.current_revision(),
             "next": _safe_next(request.GET.get("next")),
+            "payout_run": active_payout(expense),
+            "can_open_run": can_review,
         },
     )
 
@@ -414,6 +417,7 @@ def expense_review(request):
         (Expense.SUBMITTED, _("To review")),
         (Expense.APPROVED, _("Approved")),
         (Expense.REJECTED, _("Rejected")),
+        (Expense.PAID, _("Paid")),
     ]
     if status not in {key for key, _label in tabs}:
         status = Expense.SUBMITTED

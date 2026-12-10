@@ -8,11 +8,12 @@ import posixpath
 import re
 from contextlib import contextmanager
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from urllib.parse import unquote, urlsplit
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Max, Sum
+from django.db.models import Max, Q, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -21,7 +22,7 @@ from django.utils.translation import gettext_noop
 from django.views.decorators.http import require_POST
 
 from expense.access import hr_company_scope, within_scope
-from expense.models import Expense, ExpenseProof, ExpenseReview
+from expense.models import Expense, ExpenseCategory, ExpenseProof, ExpenseReview
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -46,8 +47,8 @@ ALLOWED_EXTENSIONS = {
 }
 REVIEW_PERM = "expense.change_expense"
 REVIEW_NOTE_MAX = 500
-# Largest value the amount column (PositiveIntegerField) holds.
-MAX_AMOUNT = 2147483647
+# Largest value the amount column (12 digits, 2 after the point) holds.
+MAX_AMOUNT = Decimal("9999999999.99")
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,9 @@ def _visible_expense(request, expense_id):
         raise Http404
     if expense.employee_id == _get_employee(request):
         return expense
+    if expense.status == Expense.DRAFT:
+        # A draft is the employee's own until it is submitted.
+        raise Http404
     scope = hr_company_scope(request.user, "view_expense", "change_expense")
     if not _in_scope(expense.pk, scope):
         raise Http404
@@ -121,15 +125,20 @@ def _log(expense, action, user, note=""):
     )
 
 
-def _read_form(request, existing_proofs=0):
+def _read_form(request, existing_proofs=0, need_proof=True):
     """
     Read and check the expense fields and new proof files.
 
-    ``existing_proofs`` is how many proofs the expense already has: a new
-    expense needs at least one file, an edited one may add none, and the total
-    stays at 10 or fewer.
+    ``existing_proofs`` is how many proofs the expense already has: an expense
+    sent for review needs at least one file in total (``need_proof``; a draft
+    may have none yet), and the total stays at 10 or fewer.
     """
     values = {
+        "category": (request.POST.get("category") or "").strip(),
+        "currency": (request.POST.get("currency") or "").strip(),
+        "plan": (request.POST.get("plan") or "").strip(),
+        "billing_cycle": (request.POST.get("billing_cycle") or "").strip(),
+        "reference": (request.POST.get("reference") or "").strip(),
         "expense_date": (request.POST.get("expense_date") or "").strip(),
         "vendor": (request.POST.get("vendor") or "").strip(),
         # the description box sends line breaks as CRLF: count them as one character
@@ -142,11 +151,22 @@ def _read_form(request, existing_proofs=0):
     files = request.FILES.getlist("proofs")
     errors = {}
 
+    category = None
+    if values["category"].isdigit():
+        category = ExpenseCategory.objects.filter(
+            pk=int(values["category"]), is_active=True
+        ).first()
+    if category is None:
+        errors["category"] = _("Choose a category.")
+
     parsed_date = None
     try:
         parsed_date = date.fromisoformat(values["expense_date"])
     except ValueError:
         errors["expense_date"] = _("Enter a valid date.")
+    else:
+        if parsed_date > date.today():
+            errors["expense_date"] = _("The date cannot be in the future.")
 
     if not values["vendor"]:
         errors["vendor"] = _("This field is required.")
@@ -158,17 +178,43 @@ def _read_form(request, existing_proofs=0):
     elif len(values["description"]) > 500:
         errors["description"] = _("Maximum 500 characters.")
 
-    # Only ASCII digits: isdigit() also accepts characters such as "²" that
-    # int() cannot read.
+    # Only ASCII digits with up to two decimals: Decimal() would also accept
+    # forms such as "1e3" or other scripts' digits.
     amount = None
-    if not re.fullmatch(r"[0-9]+", values["amount"]) or int(values["amount"]) <= 0:
-        errors["amount"] = _("Enter a whole number greater than zero, no decimals.")
-    elif int(values["amount"]) > MAX_AMOUNT:
-        errors["amount"] = _("This amount is too large.")
+    if not re.fullmatch(r"[0-9]+(\.[0-9]{1,2})?", values["amount"]):
+        errors["amount"] = _(
+            "Enter an amount greater than zero, with up to 2 decimals."
+        )
     else:
-        amount = int(values["amount"])
+        try:
+            amount = Decimal(values["amount"]).quantize(Decimal("0.01"))
+        except InvalidOperation:
+            amount = None
+        if amount is None or amount <= 0:
+            errors["amount"] = _(
+                "Enter an amount greater than zero, with up to 2 decimals."
+            )
+            amount = None
+        elif amount > MAX_AMOUNT:
+            errors["amount"] = _("This amount is too large.")
+            amount = None
 
-    if not files and not existing_proofs:
+    if values["currency"] not in dict(Expense.CURRENCY_CHOICES):
+        errors["currency"] = _("Choose the currency you paid in.")
+
+    is_subscription = (
+        category is not None and category.kind == ExpenseCategory.SUBSCRIPTION
+    )
+    if not is_subscription:
+        values["plan"] = values["billing_cycle"] = ""
+    elif values["billing_cycle"] not in dict(Expense.BILLING_CHOICES):
+        errors["billing_cycle"] = _("Choose how often it is billed.")
+    if len(values["plan"]) > 80:
+        errors["plan"] = _("Maximum 80 characters.")
+    if len(values["reference"]) > 200:
+        errors["reference"] = _("Maximum 200 characters.")
+
+    if need_proof and not files and not existing_proofs:
         errors["proofs"] = _("Upload at least one proof of purchase.")
     elif len(files) + existing_proofs > MAX_FILES:
         errors["proofs"] = _("You can upload up to 10 files.")
@@ -187,10 +233,15 @@ def _read_form(request, existing_proofs=0):
                 break
 
     cleaned = {
+        "category": category,
         "expense_date": parsed_date,
         "vendor": values["vendor"],
         "description": values["description"],
         "amount": amount,
+        "currency": values["currency"],
+        "plan": values["plan"],
+        "billing_cycle": values["billing_cycle"],
+        "reference": values["reference"],
     }
     return values, errors, cleaned, files
 
@@ -225,47 +276,69 @@ def _save_proofs(expense, files, stored):
         proof.save()
 
 
+def _wants_draft(request):
+    return request.POST.get("action") == "draft"
+
+
+def _form_context(values, errors, **extra):
+    """What the expense form needs besides the expense itself."""
+    return {
+        "values": values,
+        "errors": errors,
+        "today": date.today().isoformat(),
+        "categories": list(ExpenseCategory.objects.filter(is_active=True)),
+        "subscription_kind": ExpenseCategory.SUBSCRIPTION,
+        "currencies": Expense.CURRENCY_CHOICES,
+        "billing_choices": Expense.BILLING_CHOICES,
+        **extra,
+    }
+
+
 @login_required
 def expense_submit(request):
     """
-    Expense submission form
+    Expense submission form. "Save draft" keeps it private to the employee;
+    "Submit for review" sends it to HR.
     """
     employee = _get_employee(request)
     values = {}
     errors = {}
 
     if request.method == "POST":
-        values, errors, cleaned, files = _read_form(request)
+        draft = _wants_draft(request)
+        values, errors, cleaned, files = _read_form(request, need_proof=not draft)
         if employee is None:
             errors["general"] = _("Your employee profile is missing.")
 
         if not errors:
             with _atomic_with_proofs() as stored:
                 expense = Expense.objects.create(
-                    employee_id=employee, status=Expense.SUBMITTED, **cleaned
+                    employee_id=employee,
+                    status=Expense.DRAFT if draft else Expense.SUBMITTED,
+                    **cleaned,
                 )
                 _save_proofs(expense, files, stored)
-                _log(expense, ExpenseReview.SUBMITTED, request.user)
-            messages.success(request, _("Expense submitted."))
-            return redirect("expense-log")
+                if not draft:
+                    _log(expense, ExpenseReview.SUBMITTED, request.user)
+            if draft:
+                messages.success(request, _("Draft saved. Only you can see it."))
+            else:
+                messages.success(request, _("Expense submitted."))
+            return redirect("expense-mine")
 
     return render(
         request,
         "expense/expense_form.html",
-        {
-            "values": values,
-            "errors": errors,
-            "today": date.today().isoformat(),
-            "max_new_files": MAX_FILES,
-        },
+        _form_context(values, errors, max_new_files=MAX_FILES),
     )
 
 
 @login_required
 def expense_edit(request, expense_id):
     """
-    The employee changes their own expense while it is submitted or rejected.
-    Saving a rejected expense sends it back to HR.
+    The employee changes their own expense while it is a draft, submitted or
+    rejected. A draft can be saved again or submitted; saving a rejected
+    expense sends it back to HR.
     """
     expense = _visible_expense(request, expense_id)
     if expense.employee_id != _get_employee(request):
@@ -275,15 +348,22 @@ def expense_edit(request, expense_id):
         return redirect("expense-detail", expense_id=expense.pk)
 
     values = {
+        "category": str(expense.category_id or ""),
+        "currency": expense.currency,
+        "plan": expense.plan,
+        "billing_cycle": expense.billing_cycle,
+        "reference": expense.reference,
         "expense_date": expense.expense_date.isoformat(),
         "vendor": expense.vendor,
         "description": expense.description,
         "amount": expense.amount,
     }
     errors = {}
+    keep_draft = False
     if request.method == "POST":
+        keep_draft = expense.status == Expense.DRAFT and _wants_draft(request)
         values, errors, cleaned, files = _read_form(
-            request, existing_proofs=expense.proofs.count()
+            request, existing_proofs=expense.proofs.count(), need_proof=not keep_draft
         )
         if not errors:
             with _atomic_with_proofs() as stored:
@@ -304,6 +384,7 @@ def expense_edit(request, expense_id):
                 elif locked.proofs.count() + len(files) > MAX_FILES:
                     errors["proofs"] = _("You can upload up to 10 files.")
                 else:
+                    was_draft = locked.status == Expense.DRAFT
                     rejection = (
                         locked.reviews.filter(action=ExpenseReview.REJECTED).last()
                         if locked.status == Expense.REJECTED
@@ -311,29 +392,35 @@ def expense_edit(request, expense_id):
                     )
                     for field, value in cleaned.items():
                         setattr(locked, field, value)
-                    locked.status = Expense.SUBMITTED
+                    locked.status = Expense.DRAFT if keep_draft else Expense.SUBMITTED
                     locked.save()
                     _save_proofs(locked, files, stored)
-                    _log(
-                        locked,
-                        (
-                            ExpenseReview.RESUBMITTED
-                            if rejection
-                            else ExpenseReview.EDITED
-                        ),
-                        request.user,
-                    )
+                    # A draft has no review history until it is submitted.
+                    if was_draft and not keep_draft:
+                        _log(locked, ExpenseReview.SUBMITTED, request.user)
+                    elif not was_draft:
+                        _log(
+                            locked,
+                            (
+                                ExpenseReview.RESUBMITTED
+                                if rejection
+                                else ExpenseReview.EDITED
+                            ),
+                            request.user,
+                        )
                     if rejection:
                         _notify_reviewer_of_resubmission(request, locked, rejection)
             if not errors:
-                messages.success(
-                    request,
-                    (
-                        _("Expense resubmitted for review.")
-                        if rejection
-                        else _("Expense updated.")
-                    ),
-                )
+                if keep_draft:
+                    messages.success(request, _("Draft saved. Only you can see it."))
+                    return redirect("expense-mine")
+                if was_draft:
+                    message = _("Expense submitted.")
+                elif rejection:
+                    message = _("Expense resubmitted for review.")
+                else:
+                    message = _("Expense updated.")
+                messages.success(request, message)
                 return redirect("expense-detail", expense_id=expense.pk)
             expense.refresh_from_db()
 
@@ -341,18 +428,15 @@ def expense_edit(request, expense_id):
     return render(
         request,
         "expense/expense_form.html",
-        {
-            "values": values,
-            "errors": errors,
-            "today": date.today().isoformat(),
-            "expense": expense,
-            "revision": expense.current_revision(),
-            "existing_proofs": existing_proofs,
-            "max_new_files": MAX_FILES - len(existing_proofs),
-            "last_rejection": expense.reviews.filter(
-                action=ExpenseReview.REJECTED
-            ).last(),
-        },
+        _form_context(
+            values,
+            errors,
+            expense=expense,
+            revision=expense.current_revision(),
+            existing_proofs=existing_proofs,
+            max_new_files=MAX_FILES - len(existing_proofs),
+            last_rejection=expense.reviews.filter(action=ExpenseReview.REJECTED).last(),
+        ),
     )
 
 
@@ -369,6 +453,88 @@ def _notify_reviewer_of_resubmission(request, expense, rejection):
     )
 
 
+def _totals_by_currency(queryset):
+    """
+    Amount totals per currency, e.g. [("BDT", 1200.50), ("USD", 20)].
+    Amounts in different currencies are never added together. Expenses
+    recorded before the currency was asked are totalled under "".
+    """
+    return list(
+        queryset.order_by()
+        .values_list("currency")
+        .annotate(total=Sum("amount"))
+        .order_by("currency")
+    )
+
+
+@login_required
+def expense_mine(request):
+    """
+    The employee's own expenses, drafts included, with search and a status
+    filter.
+    """
+    employee = _get_employee(request)
+    expenses = (
+        Expense.objects.filter(employee_id=employee)
+        if employee
+        else Expense.objects.none()
+    )
+    query = (request.GET.get("q") or "").strip()[:100]
+    status = request.GET.get("status") or ""
+    if status in dict(Expense.STATUS_CHOICES):
+        expenses = expenses.filter(status=status)
+    else:
+        status = ""
+    if query:
+        match = (
+            Q(vendor__icontains=query)
+            | Q(description__icontains=query)
+            | Q(category__name__icontains=query)
+        )
+        claim = re.fullmatch(r"(?i)(?:exp-?)?0*([0-9]{1,9})", query)
+        if claim:
+            match |= Q(pk=int(claim.group(1)))
+        expenses = expenses.filter(match)
+    expenses = list(expenses.select_related("category").order_by("-created_at", "-id"))
+    return render(
+        request,
+        "expense/my_expenses.html",
+        {
+            "expenses": expenses,
+            "query": query,
+            "status": status,
+            "status_choices": Expense.STATUS_CHOICES,
+        },
+    )
+
+
+@login_required
+@require_POST
+def expense_delete_draft(request, expense_id):
+    """The employee deletes their own draft, with its files."""
+    employee = _get_employee(request)
+    with transaction.atomic():
+        expense = (
+            Expense.objects.select_for_update()
+            .filter(pk=expense_id, employee_id=employee, status=Expense.DRAFT)
+            .first()
+            if employee
+            else None
+        )
+        if expense is None:
+            raise Http404
+        names = [proof.file.name for proof in expense.proofs.all()]
+        expense.delete()
+    storage = ExpenseProof._meta.get_field("file").storage
+    for name in names:
+        try:
+            storage.delete(name)
+        except Exception:
+            logger.exception("Could not remove expense proof file %s", name)
+    messages.success(request, _("Draft deleted."))
+    return redirect("expense-mine")
+
+
 @login_required
 def expense_detail(request, expense_id):
     """
@@ -382,6 +548,7 @@ def expense_detail(request, expense_id):
         "expense/expense_detail.html",
         {
             "expense": expense,
+            "is_owner": is_owner,
             "proofs": list(expense.proofs.all()),
             "reviews": list(expense.reviews.select_related("actor")),
             "can_edit": is_owner and expense.is_editable,
@@ -423,9 +590,9 @@ def expense_review(request):
     )
     counts = {key: in_scope.filter(status=key).count() for key, _label in tabs}
     expenses = in_scope.filter(status=status)
-    total = expenses.aggregate(total=Sum("amount"))["total"] or 0
+    totals = _totals_by_currency(expenses)
     expenses = list(
-        expenses.select_related("employee_id")
+        expenses.select_related("employee_id", "category")
         .prefetch_related("proofs")
         .annotate(revision=Max("reviews__id"))
         .order_by("created_at", "id")
@@ -443,7 +610,7 @@ def expense_review(request):
             "expenses": expenses,
             "status": status,
             "tabs": [(key, label, counts[key]) for key, label in tabs],
-            "total": total,
+            "totals": totals,
         },
     )
 
@@ -552,7 +719,8 @@ def expense_log(request):
 
     expenses = (
         Expense.objects.filter(expense_date__range=(date_from, date_to))
-        .select_related("employee_id")
+        .exclude(status=Expense.DRAFT)
+        .select_related("employee_id", "category")
         .prefetch_related("proofs")
     )
     # HR see every employee's expenses, in the companies where they hold the
@@ -567,7 +735,7 @@ def expense_log(request):
             expenses.filter(employee_id=employee) if employee else expenses.none()
         )
 
-    total = expenses.aggregate(total=Sum("amount"))["total"] or 0
+    totals = _totals_by_currency(expenses)
     rows = []
     for item in expenses.order_by("-expense_date", "-id"):
         get_name = getattr(item.employee_id, "get_full_name", None)
@@ -579,6 +747,9 @@ def expense_log(request):
                 "vendor": item.vendor,
                 "description": item.description,
                 "amount": item.amount,
+                "currency": item.currency,
+                "category": item.category.name if item.category_id else "",
+                "claim_id": item.claim_id,
                 "proofs": list(item.proofs.all()),
                 "created_at": item.created_at,
                 "status": item.status,
@@ -591,7 +762,7 @@ def expense_log(request):
         "expense/expense_log.html",
         {
             "rows": rows,
-            "total": total,
+            "totals": totals,
             "date_from": date_from.isoformat(),
             "date_to": date_to.isoformat(),
             "can_view_all": can_view_all,

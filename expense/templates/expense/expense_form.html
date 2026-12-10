@@ -1,112 +1,191 @@
 {% extends 'index.html' %}
 {% load i18n %}
 {% block content %}
+    {% include "expense/_styles.html" %}
     <style>
-        .exp-wrap { max-width: 640px; margin: 0 auto; padding: 16px 0 40px; }
-        .exp-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 18px 20px; margin-bottom: 12px; }
-        .exp-card.exp-error { border-color: #d93025; }
-        .exp-label { display: block; font-size: 15px; font-weight: 500; color: #202124; margin-bottom: 4px; }
-        .exp-label .exp-req { color: #d93025; }
-        .exp-help { font-size: 13px; color: #444; margin: 6px 0 10px; line-height: 1.5; }
-        .exp-small { font-size: 12px; color: #70757a; margin: 4px 0 10px; }
-        .exp-input { width: 100%; max-width: 100%; height: 38px; padding: 0 2px; border: 0; border-bottom: 1px solid #c8c8c8; background: transparent; font-size: 14px; color: #202124; outline: none; }
-        .exp-input:focus { border-bottom: 2px solid #e54f38; }
-        .exp-input.exp-short { max-width: 300px; }
-        .exp-input.exp-textarea { height: auto; min-height: 38px; padding: 8px 2px; resize: vertical; font-family: inherit; line-height: 1.4; }
-        .exp-msg { color: #d93025; font-size: 12px; margin-top: 6px; }
-        .exp-file-btn { display: inline-block; padding: 8px 16px; border: 1px solid #dadce0; border-radius: 5px; color: #1a73e8; font-size: 14px; cursor: pointer; background: #fff; }
-        .exp-files { margin-top: 8px; font-size: 13px; color: #333; overflow-wrap: anywhere; }
-        .exp-card { overflow-wrap: anywhere; }
-        .exp-submit { height: 38px; padding: 0 22px; border: 0; border-radius: 5px; background: #e54f38; color: #fff; font-size: 14px; cursor: pointer; }
-        .exp-note { border-left: 4px solid #d93025; }
-        .exp-note-text { font-size: 14px; color: #202124; white-space: pre-line; margin-top: 6px; }
-        .exp-existing a { display: block; color: #e9910d; font-size: 13px; }
+        .xp-form { max-width: 760px; }
+        .xp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+        .xp-grid .xp-wide { grid-column: 1 / -1; }
+        .xp-field label, .xp-field .xp-label { display: block; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--xp-muted); }
+        .xp-req { color: var(--xp-bad); }
+        .xp-input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--xp-line); border-radius: 10px; background: var(--xp-field); color: var(--xp-ink); font-size: 14px; }
+        textarea.xp-input { height: auto; min-height: 84px; padding: 10px 12px; line-height: 1.55; resize: vertical; font-family: inherit; }
+        .xp-input:focus { outline: none; border-color: var(--xp-green); background: var(--xp-card); box-shadow: 0 0 0 3px var(--xp-mint); }
+        .xp-has-error .xp-input { border-color: var(--xp-bad); }
+        .xp-who { display: flex; flex-direction: column; justify-content: center; }
+        .xp-who strong { font-size: 15px; color: var(--xp-ink); }
+        .xp-sub-panel { padding: 14px; border-radius: 12px; background: var(--xp-field); border: 1px solid var(--xp-soft); }
+        .xp-sub-panel p { margin: 0 0 10px; font-size: 12.8px; color: var(--xp-muted); }
+        .xp-bill { padding: 14px; border: 1.5px dashed var(--xp-line); border-radius: 12px; }
+        .xp-bill .xp-label { display: block; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--xp-ink); }
+        .xp-bill.xp-has-error { border-color: var(--xp-bad); }
+        .xp-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--xp-line); border-radius: 10px; background: var(--xp-card); }
+        .xp-file-row input[type=file] { font-size: 13px; color: var(--xp-muted); max-width: 100%; }
+        .xp-file-hint { margin-top: 8px; font-size: 12px; color: var(--xp-muted); }
+        .xp-file-list { margin-top: 10px; font-size: 12.8px; overflow-wrap: anywhere; }
+        .xp-file-list a { display: block; color: var(--xp-green); }
+        .xp-more summary { cursor: pointer; font-size: 13px; color: var(--xp-muted); }
+        .xp-more[open] summary { margin-bottom: 10px; }
+        .xp-lines { white-space: pre-line; }
+        .xp-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+        @media (max-width: 640px) {
+            .xp-grid { grid-template-columns: 1fr; }
+            .xp-actions .xp-btn { flex: 1 1 auto; justify-content: center; }
+        }
     </style>
     <div class="oh-wrapper">
-        <div class="exp-wrap">
-            <h2 style="font-size: 20px; font-weight: 600; margin-bottom: 14px">{% if expense %}{% trans "Edit Expense" %}{% else %}{% trans "Expense Submission" %}{% endif %}</h2>
-            <form method="post" enctype="multipart/form-data" hx-boost="false" action="{% if expense %}{% url 'expense-edit' expense.pk %}{% else %}{% url 'expense-submit' %}{% endif %}">
+        <div class="xp xp-form">
+            <div class="xp-head">
+                <div>
+                    <div class="xp-eyebrow">{% trans "People operations" %}</div>
+                    <h1 class="xp-title">
+                        {% if not expense %}{% trans "Submit a work expense" %}
+                        {% elif expense.status == "draft" %}{% trans "Continue your draft" %}
+                        {% else %}{% trans "Edit expense" %}{% endif %}
+                    </h1>
+                    <div class="xp-sub">{% trans "Add the bill, amount and purpose. The form asks only what this category needs." %}</div>
+                </div>
+                <a class="xp-link" href="{% url 'expense-mine' %}">{% trans "My expenses" %}</a>
+            </div>
+
+            <form class="xp-card xp-pad" method="post" enctype="multipart/form-data" hx-boost="false"
+                  action="{% if expense %}{% url 'expense-edit' expense.pk %}{% else %}{% url 'expense-submit' %}{% endif %}">
                 {% csrf_token %}
                 {% if expense %}<input type="hidden" name="revision" value="{{ revision }}">{% endif %}
                 {% if expense.status == "rejected" and last_rejection %}
-                    <div class="exp-card exp-note">
-                        <div class="exp-label">{% trans "HR rejected this expense" %}</div>
-                        <div class="exp-note-text">{{ last_rejection.note }}</div>
-                        <div class="exp-small">{% trans "Fix what the note asks for, then resubmit. HR will review it again." %}</div>
+                    <div class="xp-note xp-note--bad" style="margin-bottom: 14px">
+                        <strong>{% trans "HR rejected this expense" %}</strong>
+                        <div class="xp-lines">{{ last_rejection.note }}</div>
+                        <div>{% trans "Fix what the note asks for, then resubmit. HR will review it again." %}</div>
                     </div>
                 {% endif %}
-                {% if errors.general %}<div class="exp-card exp-error"><div class="exp-msg">{{ errors.general }}</div></div>{% endif %}
+                {% if errors.general %}<div class="xp-note xp-note--bad" style="margin-bottom: 14px">{{ errors.general }}</div>{% endif %}
+                <div class="xp-grid">
+                    <div class="xp-field xp-who">
+                        <span class="xp-label">{% trans "Employee" %}</span>
+                        <strong>{{ request.user.employee_get.get_full_name }}</strong>
+                    </div>
+                    <div class="xp-field{% if errors.category %} xp-has-error{% endif %}">
+                        <label for="xp-category">{% trans "Expense category" %} <span class="xp-req">*</span></label>
+                        <select class="xp-input" id="xp-category" name="category" required>
+                            <option value="">{% trans "Choose a category" %}</option>
+                            {% for item in categories %}<option value="{{ item.pk }}" data-kind="{{ item.kind }}"{% if values.category == item.pk|stringformat:"s" %} selected{% endif %}>{{ item.name }}</option>{% endfor %}
+                        </select>
+                        {% if errors.category %}<div class="xp-msg">{{ errors.category }}</div>{% endif %}
+                    </div>
 
-                <div class="exp-card{% if errors.expense_date %} exp-error{% endif %}">
-                    <label class="exp-label" for="exp-date">{% trans "Expense Date" %} <span class="exp-req">*</span></label>
-                    <div class="exp-small">{% trans "Date" %}</div>
-                    <input class="exp-input exp-short" type="date" id="exp-date" name="expense_date" value="{{ values.expense_date|default:today }}" required />
-                    {% if errors.expense_date %}<div class="exp-msg">{{ errors.expense_date }}</div>{% endif %}
-                </div>
+                    <div class="xp-field{% if errors.expense_date %} xp-has-error{% endif %}">
+                        <label for="xp-date">{% trans "Expense date" %} <span class="xp-req">*</span></label>
+                        <input class="xp-input" type="date" id="xp-date" name="expense_date" max="{{ today }}" value="{{ values.expense_date|default:today }}" required />
+                        {% if errors.expense_date %}<div class="xp-msg">{{ errors.expense_date }}</div>{% endif %}
+                    </div>
+                    <div class="xp-field{% if errors.vendor %} xp-has-error{% endif %}">
+                        <label for="xp-vendor">{% trans "Vendor / service" %} <span class="xp-req">*</span></label>
+                        <input class="xp-input" type="text" id="xp-vendor" name="vendor" maxlength="150" placeholder="{% trans 'Who issued the bill?' %}" value="{{ values.vendor }}" required />
+                        {% if errors.vendor %}<div class="xp-msg">{{ errors.vendor }}</div>{% endif %}
+                    </div>
 
-                <div class="exp-card{% if errors.vendor %} exp-error{% endif %}">
-                    <label class="exp-label" for="exp-vendor">{% trans "Vendor / Company" %} <span class="exp-req">*</span></label>
-                    <input class="exp-input exp-short" type="text" id="exp-vendor" name="vendor" maxlength="150" placeholder="{% trans 'Your answer' %}" value="{{ values.vendor }}" required />
-                    {% if errors.vendor %}<div class="exp-msg">{{ errors.vendor }}</div>{% endif %}
-                </div>
+                    <div class="xp-field{% if errors.amount %} xp-has-error{% endif %}">
+                        <label for="xp-amount">{% trans "Total amount" %} <span class="xp-req">*</span></label>
+                        <input class="xp-input xp-mono" type="number" id="xp-amount" name="amount" min="0.01" step="0.01" inputmode="decimal" value="{{ values.amount }}" required />
+                        {% if errors.amount %}<div class="xp-msg">{{ errors.amount }}</div>{% endif %}
+                    </div>
+                    <div class="xp-field{% if errors.currency %} xp-has-error{% endif %}">
+                        <label for="xp-currency">{% trans "Currency you paid in" %} <span class="xp-req">*</span></label>
+                        <select class="xp-input" id="xp-currency" name="currency" required>
+                            <option value="">{% trans "Choose" %}</option>
+                            {% for code, label in currencies %}<option value="{{ code }}"{% if values.currency == code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                        </select>
+                        {% if errors.currency %}<div class="xp-msg">{{ errors.currency }}</div>{% endif %}
+                    </div>
 
-                <div class="exp-card{% if errors.description %} exp-error{% endif %}">
-                    <label class="exp-label" for="exp-desc">{% trans "Description of Expense" %} <span class="exp-req">*</span></label>
-                    <textarea class="exp-input exp-textarea" id="exp-desc" name="description" maxlength="500" rows="2" placeholder="{% trans 'Your answer' %}" required>{{ values.description }}</textarea>
-                    {% if errors.description %}<div class="exp-msg">{{ errors.description }}</div>{% endif %}
-                </div>
-
-                <div class="exp-card{% if errors.amount %} exp-error{% endif %}">
-                    <label class="exp-label" for="exp-amount">{% trans "Expense Amount (In Local Currency, not in CAD)" %} <span class="exp-req">*</span></label>
-                    <div class="exp-help">{% trans "Only enter a number value," %} <strong>{% trans "DO NOT" %}</strong> {% trans "enter decimal numbers (round up to nearest whole number)" %}</div>
-                    <input class="exp-input exp-short" type="number" id="exp-amount" name="amount" min="1" step="1" inputmode="numeric" placeholder="{% trans 'Your answer' %}" value="{{ values.amount }}" required />
-                    {% if errors.amount %}<div class="exp-msg">{{ errors.amount }}</div>{% endif %}
-                </div>
-
-                <div class="exp-card{% if errors.proofs %} exp-error{% endif %}">
-                    <label class="exp-label">{% trans "Proof of Purchase" %}{% if not expense %} <span class="exp-req">*</span>{% endif %}</label>
-                    {% if existing_proofs %}
-                        <div class="exp-help">{% trans "Already attached (kept with the expense):" %}</div>
-                        <div class="exp-existing">
-                            {% for proof in existing_proofs %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% endfor %}
+                    <div class="xp-wide xp-sub-panel" id="xp-subscription" hidden>
+                        <p>{% trans "Use the date you paid for the service. Company-paid subscriptions are not reimbursable." %}</p>
+                        <div class="xp-grid">
+                            <div class="xp-field{% if errors.plan %} xp-has-error{% endif %}">
+                                <label for="xp-plan">{% trans "Plan" %}</label>
+                                <input class="xp-input" type="text" id="xp-plan" name="plan" maxlength="80" placeholder="{% trans 'e.g. Pro' %}" value="{{ values.plan }}" />
+                                {% if errors.plan %}<div class="xp-msg">{{ errors.plan }}</div>{% endif %}
+                            </div>
+                            <div class="xp-field{% if errors.billing_cycle %} xp-has-error{% endif %}">
+                                <label for="xp-cycle">{% trans "Billing cycle" %} <span class="xp-req">*</span></label>
+                                <select class="xp-input" id="xp-cycle" name="billing_cycle">
+                                    <option value="">{% trans "Choose" %}</option>
+                                    {% for code, label in billing_choices %}<option value="{{ code }}"{% if values.billing_cycle == code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </select>
+                                {% if errors.billing_cycle %}<div class="xp-msg">{{ errors.billing_cycle }}</div>{% endif %}
+                            </div>
                         </div>
-                        <div class="exp-help">{% trans "You can add more files if HR asked for them." %}</div>
-                    {% else %}
-                        <div class="exp-help">{% trans "Upload a file that shows proof of the expense (screenshot, picture etc)" %}</div>
-                    {% endif %}
-                    <div class="exp-small">{% trans "Upload up to 10 supported files: PDF, document, image, or spreadsheet. Max 10 MB per file." %}</div>
-                    <label class="exp-file-btn" for="exp-proofs"><i class="fa-solid fa-arrow-up-from-bracket"></i> {% trans "Add file" %}</label>
-                    <input type="file" id="exp-proofs" name="proofs" multiple style="display: none" accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.xls,.xlsx,.csv,.ods" />
-                    <div class="exp-files" id="exp-files"></div>
-                    {% if errors.proofs %}<div class="exp-msg">{{ errors.proofs }}</div>{% endif %}
+                    </div>
+
+                    <div class="xp-field xp-wide{% if errors.description %} xp-has-error{% endif %}">
+                        <label for="xp-purpose">{% trans "Work purpose" %} <span class="xp-req">*</span></label>
+                        <textarea class="xp-input" id="xp-purpose" name="description" maxlength="500" rows="2" placeholder="{% trans 'A short reason for this business expense' %}" required>{{ values.description }}</textarea>
+                        {% if errors.description %}<div class="xp-msg">{{ errors.description }}</div>{% endif %}
+                    </div>
+
+                    <div class="xp-wide xp-bill{% if errors.proofs %} xp-has-error{% endif %}">
+                        <span class="xp-label">{% trans "Bill / invoice" %}{% if not existing_proofs %} {% trans "(required to submit)" %}{% endif %}</span>
+                        <div class="xp-file-row">
+                            <input type="file" id="xp-proofs" name="proofs" multiple accept=".pdf,.doc,.docx,.txt,.rtf,.png,.jpg,.jpeg,.gif,.webp,.bmp,.xls,.xlsx,.csv,.ods" />
+                        </div>
+                        <div class="xp-file-hint">{% blocktrans %}PDF, image, document or spreadsheet. Up to 10 files in total, max 10 MB each. You can add {{ max_new_files }} more.{% endblocktrans %}</div>
+                        {% if existing_proofs %}
+                            <div class="xp-file-list">
+                                <span class="xp-label">{% trans "Already attached (kept with the expense)" %}</span>
+                                {% for proof in existing_proofs %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% endfor %}
+                            </div>
+                        {% endif %}
+                        {% if errors.proofs %}<div class="xp-msg">{{ errors.proofs }}</div>{% endif %}
+                    </div>
+
+                    <details class="xp-wide xp-more"{% if values.reference or errors.reference %} open{% endif %}>
+                        <summary>{% trans "Optional reference and prior approval" %}</summary>
+                        <div class="xp-field{% if errors.reference %} xp-has-error{% endif %}">
+                            <label for="xp-reference">{% trans "Reference, or who approved it before you paid" %}</label>
+                            <input class="xp-input" type="text" id="xp-reference" name="reference" maxlength="200" value="{{ values.reference }}" />
+                            {% if errors.reference %}<div class="xp-msg">{{ errors.reference }}</div>{% endif %}
+                        </div>
+                    </details>
+
+                    <div class="xp-wide xp-note">
+                        <strong>{% trans "Approval" %}:</strong> {% trans "HR / Super Admin review" %}<br />
+                        {% trans "Personal work purchases only. Company-paid purchases are not reimbursable." %}
+                    </div>
                 </div>
 
-                <div style="display: flex; gap: 10px; align-items: center">
-                    {% if expense %}
-                        <button type="submit" class="exp-submit">{% if expense.status == "rejected" %}{% trans "Resubmit for review" %}{% else %}{% trans "Save changes" %}{% endif %}</button>
-                        <a href="{% url 'expense-detail' expense.pk %}" style="font-size: 13px; color: #666">{% trans "Cancel" %}</a>
+                <div class="xp-actions">
+                    <a class="xp-btn" href="{% if expense %}{% url 'expense-detail' expense.pk %}{% else %}{% url 'expense-mine' %}{% endif %}">{% trans "Cancel" %}</a>
+                    {% if not expense or expense.status == "draft" %}
+                        <button class="xp-btn" type="submit" name="action" value="draft" formnovalidate>{% trans "Save draft" %}</button>
+                        <button class="xp-btn xp-btn--primary" type="submit" name="action" value="submit">{% trans "Submit for review" %} &rarr;</button>
+                    {% elif expense.status == "rejected" %}
+                        <button class="xp-btn xp-btn--primary" type="submit" name="action" value="submit">{% trans "Resubmit for review" %} &rarr;</button>
                     {% else %}
-                        <button type="submit" class="exp-submit">{% trans "Submit" %}</button>
-                        <a href="{% url 'expense-log' %}" style="font-size: 13px; color: #666">{% trans "View Expense Log" %}</a>
+                        <button class="xp-btn xp-btn--primary" type="submit" name="action" value="submit">{% trans "Save changes" %}</button>
                     {% endif %}
                 </div>
             </form>
+            {% if expense.status == "draft" %}
+                <form method="post" action="{% url 'expense-delete-draft' expense.pk %}" hx-boost="false" style="margin-top: 12px; text-align: right"
+                      onsubmit="return confirm('{% trans "Delete this draft?" %}')">
+                    {% csrf_token %}
+                    <button class="xp-btn xp-btn--danger" type="submit">{% trans "Delete draft" %}</button>
+                </form>
+            {% endif %}
         </div>
     </div>
     <script>
         (function () {
-            var input = document.getElementById("exp-proofs");
-            var box = document.getElementById("exp-files");
-            if (!input || !box) return;
-            input.addEventListener("change", function () {
-                var names = [];
-                var tooMany = input.files.length > {{ max_new_files }};
-                for (var i = 0; i < input.files.length; i++) {
-                    var mb = (input.files[i].size / 1048576).toFixed(1);
-                    names.push(input.files[i].name + " (" + mb + " MB)");
-                }
-                box.textContent = tooMany ? "Maximum 10 files in total." : names.join(", ");
-            });
+            var select = document.getElementById("xp-category");
+            var panel = document.getElementById("xp-subscription");
+            if (!select || !panel) return;
+            function sync() {
+                var option = select.options[select.selectedIndex];
+                panel.hidden = !option || option.getAttribute("data-kind") !== "{{ subscription_kind }}";
+            }
+            select.addEventListener("change", sync);
+            sync();
         })();
     </script>
 {% endblock %}

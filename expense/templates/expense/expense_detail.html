@@ -3,102 +3,129 @@
 {% block content %}
     {% include "expense/_styles.html" %}
     <style>
-        .exp-wrap { max-width: 760px; margin: 0 auto; padding: 16px 0 40px; }
-        .exp-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; padding: 18px 20px; margin-bottom: 12px; overflow-wrap: anywhere; }
-        .exp-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
-        .exp-fields { display: grid; grid-template-columns: 160px 1fr; gap: 8px 16px; font-size: 14px; }
-        .exp-fields dt { color: #777; }
-        .exp-fields dd { margin: 0; white-space: pre-line; }
-        .exp-proofs a { display: block; color: #e9910d; }
-        .exp-btn { display: inline-block; height: 36px; line-height: 36px; padding: 0 18px; border: 0; border-radius: 5px; font-size: 14px; cursor: pointer; }
-        .exp-btn-primary { background: #e54f38; color: #fff; }
-        .exp-btn-approve { background: #1e8e3e; color: #fff; }
-        .exp-btn-reject { background: #fff; color: #c5221f; border: 1px solid #c5221f; line-height: 34px; }
-        .exp-textarea { width: 100%; min-height: 70px; padding: 8px; border: 1px solid #ddd; border-radius: 5px; font-family: inherit; font-size: 14px; }
-        .exp-muted { font-size: 12px; color: #777; }
-        .exp-timeline { list-style: none; padding: 0; margin: 0; }
-        .exp-timeline li { position: relative; padding: 0 0 16px 22px; border-left: 2px solid #eee; margin-left: 6px; }
-        .exp-timeline li:last-child { border-left-color: transparent; }
-        .exp-timeline li::before { content: ""; position: absolute; left: -7px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: #ccc; }
-        .exp-timeline li.exp-approved::before { background: #1e8e3e; }
-        .exp-timeline li.exp-rejected::before { background: #d93025; }
-        .exp-timeline .exp-note-text { margin-top: 6px; padding: 8px 10px; background: #fafafa; border-radius: 5px; font-size: 13px; white-space: pre-line; }
-        @media (max-width: 640px) { .exp-fields { grid-template-columns: 1fr; gap: 2px; } .exp-fields dd { margin-bottom: 8px; } }
+        .xp-detail { max-width: 860px; }
+        .xp-detail .xp-card { margin-bottom: 16px; }
+        .xp-detail-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 18px; }
+        .xp-detail-id { font-size: 18px; color: var(--xp-muted); }
+        .xp-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; margin: 0; }
+        .xp-facts dt { font-size: 12.5px; color: var(--xp-muted); }
+        .xp-facts dd { margin: 4px 0 0; font-size: 15px; color: var(--xp-ink); overflow-wrap: anywhere; }
+        .xp-facts .xp-wide { grid-column: 1 / -1; }
+        .xp-facts dd a { display: block; color: var(--xp-green); }
+        .dark .xp-facts dd a { color: #7fd3b0; }
+        .xp-lines { white-space: pre-line; }
+        .xp-row-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+        .xp-row-actions .xp-sub { flex: 1 1 260px; }
+        .xp-row-actions .xp-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+        .xp-textarea { width: 100%; min-height: 76px; padding: 10px 12px; border: 1px solid var(--xp-line); border-radius: 10px; background: var(--xp-field); color: var(--xp-ink); font-family: inherit; font-size: 14px; }
+        .xp-textarea:focus { outline: none; border-color: var(--xp-green); box-shadow: 0 0 0 3px var(--xp-mint); }
+        .xp-timeline { list-style: none; padding: 0; margin: 0; }
+        .xp-timeline li { position: relative; padding: 0 0 16px 22px; border-left: 2px solid var(--xp-soft); margin-left: 6px; }
+        .xp-timeline li:last-child { border-left-color: transparent; padding-bottom: 0; }
+        .xp-timeline li::before { content: ""; position: absolute; left: -7px; top: 3px; width: 12px; height: 12px; border-radius: 50%; background: var(--xp-line); }
+        .xp-timeline li.xp-approved::before { background: var(--xp-green); }
+        .xp-timeline li.xp-rejected::before { background: var(--xp-bad); }
+        .xp-timeline .xp-when { font-size: 12px; color: var(--xp-muted); margin-top: 2px; }
+        .xp-timeline .xp-note { margin-top: 6px; }
+        @media (max-width: 640px) { .xp-facts { grid-template-columns: 1fr; } }
     </style>
     <div class="oh-wrapper">
-        <div class="exp-wrap">
-            <div class="exp-head">
+        <div class="xp xp-detail">
+            <div class="xp-head">
                 <div>
-                    <h2 style="font-size: 20px; font-weight: 600">{{ expense.vendor }}</h2>
-                    <div class="exp-muted">{{ expense.employee_id.get_full_name }} · {% trans "submitted" %} {{ expense.created_at|date:"d M Y H:i" }}</div>
+                    <div class="xp-eyebrow">{% trans "People operations" %}</div>
+                    <h1 class="xp-title">{{ expense.vendor }}</h1>
                 </div>
-                {% include "expense/_status_badge.html" with status=expense.status label=expense.get_status_display %}
+                <a class="xp-link" href="{% if next %}{{ next }}{% elif is_owner %}{% url 'expense-mine' %}{% else %}{% url 'expense-log' %}{% endif %}">&larr; {% trans "Back" %}</a>
             </div>
 
-            <div class="exp-card">
-                <dl class="exp-fields">
-                    <dt>{% trans "Expense Date" %}</dt><dd>{{ expense.expense_date|date:"d M Y" }}</dd>
-                    <dt>{% trans "Vendor / Company" %}</dt><dd>{{ expense.vendor }}</dd>
-                    <dt>{% trans "Description" %}</dt><dd>{{ expense.description }}</dd>
-                    <dt>{% trans "Amount (local currency)" %}</dt><dd><strong>{{ expense.amount }}</strong></dd>
-                    <dt>{% trans "Proof" %}</dt>
-                    <dd class="exp-proofs">
+            <div class="xp-card xp-pad">
+                <div class="xp-detail-top">
+                    {% include "expense/_status_badge.html" with status=expense.status label=expense.get_status_display %}
+                    <span class="xp-detail-id">{{ expense.claim_id }}</span>
+                </div>
+                <dl class="xp-facts">
+                    <div><dt>{% trans "Employee" %}</dt><dd>{{ expense.employee_id.get_full_name }}</dd></div>
+                    <div><dt>{% trans "Category" %}</dt><dd>{{ expense.category|default:"-" }}</dd></div>
+                    <div><dt>{% trans "Original amount" %}</dt><dd class="xp-mono">{% if expense.currency %}{{ expense.currency }} {% endif %}{{ expense.amount|floatformat:"2g" }}{% if not expense.currency %} <span class="xp-sub">({% trans "currency not recorded" %})</span>{% endif %}</dd></div>
+                    <div><dt>{% trans "Expense date" %}</dt><dd class="xp-mono">{{ expense.expense_date|date:"d M Y" }}</dd></div>
+                    {% if expense.plan or expense.billing_cycle %}
+                        <div><dt>{% trans "Plan" %}</dt><dd>{{ expense.plan|default:"-" }}</dd></div>
+                        <div><dt>{% trans "Billing cycle" %}</dt><dd>{{ expense.get_billing_cycle_display|default:"-" }}</dd></div>
+                    {% endif %}
+                    <div><dt>{% trans "Reviewer" %}</dt><dd>{% trans "HR / Super Admin" %}</dd></div>
+                    <div><dt>{% trans "Created" %}</dt><dd>{{ expense.created_at|date:"d M Y H:i" }}</dd></div>
+                    <div class="xp-wide"><dt>{% trans "Work purpose" %}</dt><dd class="xp-lines">{{ expense.description }}</dd></div>
+                    {% if expense.reference %}<div class="xp-wide"><dt>{% trans "Reference / prior approval" %}</dt><dd>{{ expense.reference }}</dd></div>{% endif %}
+                    <div class="xp-wide"><dt>{% trans "Bill / invoice" %}</dt><dd>
                         {% for proof in proofs %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% empty %}-{% endfor %}
-                    </dd>
+                    </dd></div>
                 </dl>
             </div>
 
             {% if can_edit %}
-                <div class="exp-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
-                    <div class="exp-muted">
-                        {% if expense.status == "rejected" %}{% trans "HR rejected this expense. Edit it and resubmit." %}{% else %}{% trans "You can still change this expense until HR reviews it." %}{% endif %}
+                <div class="xp-card xp-pad xp-row-actions">
+                    <div class="xp-sub">
+                        {% if expense.status == "draft" %}{% trans "Only you can see this draft. Submit it when the bill is attached." %}
+                        {% elif expense.status == "rejected" %}{% trans "HR rejected this expense. Edit it and resubmit." %}
+                        {% else %}{% trans "You can still change this expense until HR reviews it." %}{% endif %}
                     </div>
-                    <a class="exp-btn exp-btn-primary" href="{% url 'expense-edit' expense.pk %}">{% if expense.status == "rejected" %}{% trans "Edit and resubmit" %}{% else %}{% trans "Edit" %}{% endif %}</a>
+                    <div class="xp-buttons">
+                        {% if expense.status == "draft" %}
+                            <form method="post" action="{% url 'expense-delete-draft' expense.pk %}" hx-boost="false" onsubmit="return confirm('{% trans "Delete this draft?" %}')">
+                                {% csrf_token %}
+                                <button class="xp-btn xp-btn--danger" type="submit">{% trans "Delete draft" %}</button>
+                            </form>
+                        {% endif %}
+                        <a class="xp-btn xp-btn--primary" href="{% url 'expense-edit' expense.pk %}">
+                            {% if expense.status == "draft" %}{% trans "Continue draft" %}{% elif expense.status == "rejected" %}{% trans "Edit and resubmit" %}{% else %}{% trans "Edit" %}{% endif %} &rarr;
+                        </a>
+                    </div>
                 </div>
             {% endif %}
 
             {% if can_decide %}
-                <div class="exp-card">
-                    <div style="font-weight: 600; margin-bottom: 10px">{% trans "Review" %}</div>
-                    <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false" style="margin-bottom: 14px">
+                <div class="xp-card xp-pad">
+                    <h2 class="xp-card-title" style="margin-bottom: 12px">{% trans "Review" %}</h2>
+                    <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false" style="margin-bottom: 16px">
                         {% csrf_token %}
                         <input type="hidden" name="decision" value="approve">
                         <input type="hidden" name="next" value="{{ next }}">
                         <input type="hidden" name="revision" value="{{ revision }}">
-                        <button type="submit" class="exp-btn exp-btn-approve">{% trans "Approve" %}</button>
+                        <button type="submit" class="xp-btn xp-btn--primary">{% trans "Approve" %}</button>
                     </form>
                     <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false">
                         {% csrf_token %}
                         <input type="hidden" name="decision" value="reject">
                         <input type="hidden" name="next" value="{{ next }}">
                         <input type="hidden" name="revision" value="{{ revision }}">
-                        <label for="exp-note" class="exp-muted">{% trans "To reject, tell the employee what to fix (required, they will see this):" %}</label>
-                        <textarea class="exp-textarea" id="exp-note" name="note" maxlength="500" required></textarea>
-                        <button type="submit" class="exp-btn exp-btn-reject" style="margin-top: 8px">{% trans "Reject" %}</button>
+                        <label for="xp-note" class="xp-sub" style="display: block; margin-bottom: 6px">{% trans "To reject, tell the employee what to fix (required, they will see this):" %}</label>
+                        <textarea class="xp-textarea" id="xp-note" name="note" maxlength="500" required></textarea>
+                        <button type="submit" class="xp-btn xp-btn--danger" style="margin-top: 10px">{% trans "Reject" %}</button>
                     </form>
                 </div>
             {% elif own_expense_pending %}
-                <div class="exp-card exp-muted">{% trans "This is your own expense. Another reviewer must approve or reject it." %}</div>
+                <div class="xp-card xp-pad xp-sub">{% trans "This is your own expense. Another reviewer must approve or reject it." %}</div>
             {% endif %}
 
-            <div class="exp-card">
-                <div style="font-weight: 600; margin-bottom: 12px">{% trans "History" %}</div>
-                {% if reviews %}
-                    <ul class="exp-timeline">
-                        {% for review in reviews %}
-                            <li class="exp-{{ review.action }}">
-                                <div><strong>{{ review.get_action_display }}</strong> · {% firstof review.actor_name review.actor.employee_get.get_full_name review.actor.username _("Deleted user") %}</div>
-                                <div class="exp-muted">{{ review.created_at|date:"d M Y H:i" }} · {% trans "Amount" %} {{ review.snapshot.amount }}</div>
-                                {% if review.note %}<div class="exp-note-text">{{ review.note }}</div>{% endif %}
-                            </li>
-                        {% endfor %}
-                    </ul>
-                {% else %}
-                    <div class="exp-muted">{% trans "Recorded before the review workflow; no history." %}</div>
-                {% endif %}
-            </div>
-
-            <a href="{% if next %}{{ next }}{% else %}{% url 'expense-log' %}{% endif %}" style="font-size: 13px; color: #666">← {% trans "Back" %}</a>
+            {% if expense.status != "draft" %}
+                <div class="xp-card xp-pad">
+                    <h2 class="xp-card-title" style="margin-bottom: 14px">{% trans "History" %}</h2>
+                    {% if reviews %}
+                        <ul class="xp-timeline">
+                            {% for review in reviews %}
+                                <li class="xp-{{ review.action }}">
+                                    <div><strong>{{ review.get_action_display }}</strong> · {% firstof review.actor_name review.actor.employee_get.get_full_name review.actor.username _("Deleted user") %}</div>
+                                    <div class="xp-when">{{ review.created_at|date:"d M Y H:i" }} · {% trans "Amount" %} {% if review.snapshot.currency %}{{ review.snapshot.currency }} {% endif %}{{ review.snapshot.amount }}</div>
+                                    {% if review.note %}<div class="xp-note xp-lines">{{ review.note }}</div>{% endif %}
+                                </li>
+                            {% endfor %}
+                        </ul>
+                    {% else %}
+                        <div class="xp-sub">{% trans "Recorded before the review workflow; no history." %}</div>
+                    {% endif %}
+                </div>
+            {% endif %}
         </div>
     </div>
 {% endblock %}

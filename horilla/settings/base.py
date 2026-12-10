@@ -102,6 +102,7 @@ INSTALLED_APPS = [
     "horilla_tour",
     "master_import",
     "expense",
+    "people_ops",
     # Smart Employee Workspace (see WORKSPACE_IMPLEMENTATION_PLAN.md)
     "workspace_attendance",
     "daily_updates",
@@ -478,6 +479,7 @@ SIDEBARS = [
     "attendance",
     "leave",
     "payroll",
+    "people_ops",
     "expense",
     "daily_updates",
     "recruitment",

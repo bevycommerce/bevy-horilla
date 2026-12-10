@@ -136,7 +136,7 @@ def metrics(request):
 
 
 urlpatterns = [
-    path("people-ops/", people_operations_preview, name="people-operations-preview"),
+    path("people-ops/", include("people_ops.urls")),
     path("people-ops", RedirectView.as_view(url="/people-ops/", permanent=False)),
     path("admin/", admin.site.urls),
     # django.contrib.auth.urls is here for the password_reset_* routes its forms

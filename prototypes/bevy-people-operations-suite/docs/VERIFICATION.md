@@ -20,7 +20,7 @@ Reproduction and complete console output: [verification-output.txt](verification
 
 ## Reproduce
 
-From this prototype folder run `npm ci --ignore-scripts`, `node scripts/check-public-handoff.mjs`, and `npm run verify`. The Django preview routes were retired: the real features live in the HR app (see `PEOPLE_OPS.md` at the repository root).
+From this prototype folder run `npm ci --ignore-scripts`, `node scripts/check-public-handoff.mjs`, and `npm run verify`. For Django use the company Python environment and `python tests/test_django_preview.py`; the test uses minimal isolated settings, no company database and no real accounts.
 
 SQL files are deliberately excluded from the company repository. Set `BEVY_DAILY_SQL_DIR` to the reviewed private fixture directory, including schema_v5_reference.sql, then run `npm run test:database`. The logged optional database check used that separate directory. Without it the standard verify command explicitly reports SKIP for the optional database check; CI must not describe a skipped check as passed. Company production migrations require a separate Django implementation.
 

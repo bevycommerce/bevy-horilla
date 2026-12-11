@@ -199,7 +199,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
   - Expenses → the expense app
   - Insurance → the portal link
   - Daily updates → the Daily Updates app
-- Those routes and their preview server are removed. Old bookmarks redirect to the real pages.
+- Those routes are no longer served. Old bookmarks redirect to the real pages. The preview file and its test stay only for the prototype CI check.
 - The `prototypes/` folder stays as reference only; nothing serves it.
 
 ---
@@ -242,7 +242,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 | Payroll runs + sync | `expense/payroll.py`, `expense/sheets.py`, `expense/models.py` (`PayoutRun`, `PayoutRunItem`), `expense/migrations/0003_payout_runs.py`, templates `payroll_*` |
 | People Ops page | `people_ops/` (views, models, sidebar, templates, migrations) |
 | Wiring | `horilla/settings/base.py`: `people_ops` added to `INSTALLED_APPS` and `SIDEBARS`. `horilla/urls.py`: real `/people-ops/`, redirects for retired routes. `expense/apps.py` and `people_ops/apps.py`: list them on the permission screen. `.env.dist`: the payroll sheet settings |
-| Removed | `horilla/people_operations_preview.py`, `prototypes/…/tests/test_django_preview.py` |
+| Retired routes | `horilla/urls.py` no longer routes `/hr/`, `/expenses/`, `/insurance/` to `horilla/people_operations_preview.py`; they redirect. The file stays because the prototype CI check (`tests/test_django_preview.py`) still tests it |
 
 ---
 
@@ -251,10 +251,10 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 ### Automated
 
 ```bash
-python manage.py test expense base.tests.test_protected_media_access
+python manage.py test expense people_ops base.tests.test_protected_media_access
 ```
 
-The payroll and People Ops tests were run before merge and are not kept in this branch. They covered payroll runs, CAD, one open run, email checks, sheet sync with a fake Google API, a three-period replay, duplicates, retired routes and a cancel arriving during a sync.
+125 tests: review, payroll runs, CAD, one open run (enforced by the database), email checks against every employee, preview refresh when an email changes, sheet sync with a fake Google API (tests never touch a real sheet), a three-period replay, duplicates, retired routes, People Ops page and settings, and private files.
 
 Also checked on a real running server (fresh PostgreSQL, all migrations, and the rollback rehearsed):
 - 34 end-to-end checks over HTTP as two employees and HR: submit, duplicate hint, approve and reject, overview, preview, rate check, run, CAD totals, Excel and CSV, one open run, employee view, mark paid, cancel with confirmation, insurance redirect, retired routes, signed-out redirect, sidebar per role

@@ -149,15 +149,18 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
   - two clicks, two HR users, or a retry cannot pay one expense twice; the database enforces one active run per expense
   - a late approval goes into the next run
   - this is the runbook's "exported is not paid; reserve, then mark paid" rule
-- **One run open at a time.** The sheet shows exactly one run, so payroll never reads a mix. The next run starts once the open one is paid or cancelled.
+- **One run open at a time**, enforced by the database. The sheet shows exactly one run, so payroll never reads a mix. The next run starts once the open one is paid or cancelled.
 - **CAD rate per run, fixed.** Expenses are entered in local currency and payroll pays in CAD.
   - HR enter the rate when preparing the run. It is saved with the run.
   - Each employee's total is converted once and rounded to the cent.
   - A paid run is never recalculated.
 - **A paid run stays frozen.** Marking paid only changes the status in the sheet; amounts never change after that. The run history tab keeps one row per run, updated in place, never duplicated.
-- **Email is the match key, checked before anything is sent.** Only case and outer spaces are normalised; dots and plus signs are kept. An employee with no email, or two people sharing one, blocks the run with their names shown. Payroll never guesses who is who.
+- **Email is the match key, checked before anything is sent.** Only case and outer spaces are normalised; dots and plus signs are kept. An employee being paid who has no email, or shares one with any active employee, blocks the run with the names shown. A preview goes out of date if an email changes. If two people come to share an email after the run exists, neither is written to the sheet, so payroll shows CHECK DATA. Payroll never guesses who is who.
+- **The sheet lists every active employee**, whichever company is selected on screen.
 - **Safe sheet writes.**
-  - Status `SYNCING` is written first and `COMPLETE` last, so a half-written sheet always shows CHECK DATA.
+  - Status `SYNCING` is written first and `COMPLETE` last, after the history row, so a half-written sheet always shows CHECK DATA.
+  - Syncs run one at a time. A cancel or mark-paid waits for one in progress, so old amounts cannot overwrite a cancellation.
+  - If the sheet cannot be updated after a cancel, the run page shows the error and **Update sheet again**.
   - Values are written as plain text, so a name like `=IMPORTXML(...)` cannot run as a formula. Downloads are guarded the same way.
 - **No receipt PDF reading.** Amounts come from what the employee entered and HR approved. Reading receipts automatically is unreliable and would not save HR a step.
 
@@ -248,14 +251,10 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 ### Automated
 
 ```bash
-python manage.py test expense people_ops base.tests.test_protected_media_access
+python manage.py test expense base.tests.test_protected_media_access
 ```
 
-- `expense`: 75 tests (review, payroll runs, CAD, one open run, email checks, sheet sync with a fake Google API, three-period replay, duplicates, retired routes)
-- `people_ops`: 10 tests
-- Media access: 31 tests
-
-A wider run on PostgreSQL (expense, people_ops, base, horilla, daily_updates, horilla_documents, employee, payroll, horilla_crumbs, leave) is 1,774 tests. All pass except `base.tests.test_demo_date_windows.test_inventory_covers_every_sidebar_app`, which already fails on `staging` (the demo-data list never included `expense`).
+The payroll and People Ops tests were run before merge and are not kept in this branch. They covered payroll runs, CAD, one open run, email checks, sheet sync with a fake Google API, a three-period replay, duplicates, retired routes and a cancel arriving during a sync.
 
 Also checked on a real running server (fresh PostgreSQL, all migrations, and the rollback rehearsed):
 - 34 end-to-end checks over HTTP as two employees and HR: submit, duplicate hint, approve and reject, overview, preview, rate check, run, CAD totals, Excel and CSV, one open run, employee view, mark paid, cancel with confirmation, insurance redirect, retired routes, signed-out redirect, sidebar per role

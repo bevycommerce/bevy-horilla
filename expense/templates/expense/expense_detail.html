@@ -49,6 +49,15 @@
                 </dl>
             </div>
 
+            {% if same_claims %}
+                <div class="exp-card" style="border-color: #f0b4ad; background: #fff8f7">
+                    <div style="font-weight: 600; color: #c5221f; margin-bottom: 4px">{% trans "Possible duplicate" %}</div>
+                    <div class="exp-muted">{% trans "This employee has other expenses with the same date and amount. Check the receipts before approving:" %}
+                        {% for other in same_claims %}<a href="{% url 'expense-detail' other.pk %}" style="color: #e9910d">{{ other.vendor }} ({{ other.get_status_display }})</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+                    </div>
+                </div>
+            {% endif %}
+
             {% if payout_run %}
                 <div class="exp-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
                     <div class="exp-muted">

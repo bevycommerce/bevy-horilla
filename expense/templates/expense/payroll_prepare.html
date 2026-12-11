@@ -19,11 +19,15 @@
                     <div class="pr-stat"><div class="pr-stat-label">{% trans "Total to reimburse" %}</div><div class="pr-stat-value">{{ total }}</div><div class="pr-muted">{% trans "local currency" %}</div></div>
                 </div>
 
-                {% if missing_email %}
-                    <div class="pr-alert pr-alert-warn">
-                        {% trans "These employees have no email in Horilla, so the salary sheet cannot match them by email. Add it on their profile, or match them by Employee ID:" %}
-                        {% for person in missing_email %}<strong>{{ person.employee_name }}</strong>{% if not forloop.last %}, {% endif %}{% endfor %}
+                {% if missing_email or shared_email %}
+                    <div class="pr-alert pr-alert-warn" role="alert">
+                        <strong>{% trans "Payroll cannot match these employees by email. Fix their profiles (Employee → Work Information → Work Email), then preview again." %}</strong>
+                        {% if missing_email %}<div style="margin-top: 4px">{% trans "No email:" %} {{ missing_email|join:", " }}</div>{% endif %}
+                        {% for email, names in shared_email.items %}<div style="margin-top: 4px">{% blocktrans with names=names|join:", " %}Same email {{ email }} used by: {{ names }}{% endblocktrans %}</div>{% endfor %}
                     </div>
+                {% endif %}
+                {% if open_run %}
+                    <div class="pr-alert pr-alert-warn" role="alert"><strong>{% blocktrans with code=open_run.code %}Run {{ code }} is still open. Mark it paid or cancel it before creating the next run.{% endblocktrans %}</strong></div>
                 {% endif %}
                 {% if later_count or older_left_out %}
                     <div class="pr-alert pr-alert-info">
@@ -69,15 +73,35 @@
                     </table>
                 </div>
 
-                <form method="post" action="{% url 'expense-payroll-prepare' %}" hx-boost="false" class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+                <form method="post" action="{% url 'expense-payroll-prepare' %}" hx-boost="false" class="pr-card">
                     {% csrf_token %}
                     <input type="hidden" name="from" value="{{ period_from|date:'Y-m-d' }}">
                     <input type="hidden" name="to" value="{{ period_to|date:'Y-m-d' }}">
                     <input type="hidden" name="older" value="{% if include_older %}1{% else %}0{% endif %}">
                     <input type="hidden" name="expense_ids" value="{{ expense_ids }}">
-                    <div class="pr-muted">{% trans "Creating the run reserves these expenses for this payroll. You can cancel it until it is marked paid." %}</div>
-                    <button type="submit" class="pr-btn pr-btn-primary">{% blocktrans with total=total %}Create payroll run ({{ total }}){% endblocktrans %}</button>
+                    <div class="pr-form" style="justify-content: space-between">
+                        <label>{% trans "CAD rate: 1 CAD equals (local currency)" %}
+                            <input class="pr-input" id="pr-rate" type="text" inputmode="decimal" name="rate" value="{{ rate }}" placeholder="{% trans 'e.g. 88.5' %}" required pattern="[0-9]+([.][0-9]{1,4})?" style="width: 200px">
+                        </label>
+                        <div style="font-size: 14px">{% trans "Total in CAD, about" %}: <strong id="pr-cad" data-total="{{ total }}">-</strong></div>
+                        <button type="submit" class="pr-btn pr-btn-primary"{% if missing_email or shared_email or open_run %} disabled title="{% trans 'Fix the problems above first' %}"{% endif %}>{% trans "Create payroll run" %}</button>
+                    </div>
+                    <p class="pr-muted" style="margin-top: 10px">
+                        {% trans "The rate is saved with the run and never changes, so a paid run is never recalculated. Each employee's CAD total is their local total divided by the rate, rounded to the cent." %}
+                        {% if sheet.configured %}{% trans "Creating the run writes it to the payroll Google Sheet." %}{% endif %}
+                        {% trans "You can cancel it until it is marked paid." %}
+                    </p>
                 </form>
+                <script>
+                    (function () {
+                        var rate = document.getElementById("pr-rate"), out = document.getElementById("pr-cad");
+                        function show() {
+                            var r = parseFloat(rate.value), t = parseFloat(out.dataset.total);
+                            out.textContent = r > 0 ? (Math.round((t / r) * 100) / 100).toFixed(2) : "-";
+                        }
+                        rate.addEventListener("input", show); show();
+                    })();
+                </script>
             {% else %}
                 <div class="pr-card" style="text-align: center; padding: 36px 20px">
                     <div style="font-size: 16px; font-weight: 600">{% trans "Nothing to pay for these dates" %}</div>

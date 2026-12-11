@@ -77,19 +77,21 @@ class PayrollBase(TestCase):
             {"from": start.isoformat(), "to": end.isoformat(), "older": older},
         )
 
-    def create_run(self, start=None, end=TODAY, older="1"):
+    def create_run(self, start=None, end=TODAY, older="1", rate="100"):
         start = start or TODAY.replace(day=1)
         shown = self.preview(start, end, older).context["expense_ids"]
-        self.client.post(
+        self.last_response = self.client.post(
             reverse("expense-payroll-prepare"),
             {
                 "from": start.isoformat(),
                 "to": end.isoformat(),
                 "older": older,
                 "expense_ids": shown,
+                "rate": rate,
             },
+            follow=True,
         )
-        return PayoutRun.objects.latest("id")
+        return PayoutRun.objects.order_by("id").last()
 
 
 class PrepareRunTests(PayrollBase):
@@ -157,6 +159,7 @@ class PrepareRunTests(PayrollBase):
                 "to": TODAY.isoformat(),
                 "older": "1",
                 "expense_ids": shown,
+                "rate": "100",
             },
             follow=True,
         )
@@ -172,7 +175,9 @@ class PrepareRunTests(PayrollBase):
     def test_database_allows_one_active_run_per_expense(self):
         expense = self.expense(self.alice, 100)
         run = self.create_run()
-        other = PayoutRun.objects.create(period_start=TODAY, period_end=TODAY)
+        other = PayoutRun.objects.create(
+            period_start=TODAY, period_end=TODAY, cad_rate=1
+        )
         with self.assertRaises(IntegrityError), transaction.atomic():
             PayoutRunItem.objects.create(
                 run=other,
@@ -217,7 +222,9 @@ class ExportTests(PayrollBase):
         summary = list(book["Payroll_Summary"].values)
         self.assertEqual(summary[0][0], "Run ID")
         by_email = {row[3]: row for row in summary[1:]}
-        self.assertEqual(by_email["pay-alice@test.horilla"][6:9], (2, 125, "READY"))
+        self.assertEqual(
+            by_email["pay-alice@test.horilla"][6:10], (2, 125, 1.25, "READY")
+        )
         self.assertEqual(by_email["pay-bob@test.horilla"][7], 70)
         vendors = [row[6] for row in list(book["Expenses"].values)[1:]]
         self.assertIn('\'=HYPERLINK("http://x")', vendors)

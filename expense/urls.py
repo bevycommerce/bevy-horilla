@@ -18,6 +18,11 @@ urlpatterns = [
         name="expense-payroll-export",
     ),
     path(
+        "payroll/<int:run_id>/sync/",
+        payroll.payroll_sync,
+        name="expense-payroll-sync",
+    ),
+    path(
         "payroll/<int:run_id>/paid/",
         payroll.payroll_mark_paid,
         name="expense-payroll-paid",

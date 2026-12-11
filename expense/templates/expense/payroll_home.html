@@ -27,17 +27,22 @@
                     <div class="pr-stat-value" style="font-size: 18px; padding-top: 6px">{% if waiting_oldest %}{{ waiting_oldest|date:"d M Y" }}{% else %}-{% endif %}</div>
                 </div>
                 <div class="pr-stat">
-                    <div class="pr-stat-label">{% trans "Runs not yet paid" %}</div>
-                    <div class="pr-stat-value">{{ open_runs|length }}</div>
+                    <div class="pr-stat-label">{% trans "Payroll Google Sheet" %}</div>
+                    <div class="pr-stat-value" style="font-size: 16px; padding-top: 8px">{% if sheet.configured %}<span style="color: #1e7e34">● {% trans "Connected" %}</span>{% else %}<span style="color: #888">○ {% trans "Not connected" %}</span>{% endif %}</div>
+                    {% if sheet.configured %}<a class="pr-muted" href="{{ sheet.url }}" target="_blank" rel="noopener" style="text-decoration: underline">{% trans "Open sheet" %} ↗</a>{% else %}<div class="pr-muted">{% trans "Use Download until it is set up" %}</div>{% endif %}
                 </div>
             </div>
 
-            {% for run in open_runs %}
+            {% if open_run %}
                 <div class="pr-alert pr-alert-warn">
-                    {% blocktrans with code=run.code total=run.total_amount %}Run {{ code }} ({{ total }}) is ready but not marked paid yet.{% endblocktrans %}
-                    <a href="{% url 'expense-payroll-run' run.pk %}" style="font-weight: 600; color: inherit; text-decoration: underline">{% trans "Open it" %}</a>
+                    {% if open_run_visible %}
+                        {% blocktrans with code=open_run.code total=open_run.total_cad %}Run {{ code }} ({{ total }} CAD) is waiting to be marked paid. Finish or cancel it before preparing the next run.{% endblocktrans %}
+                        <a href="{% url 'expense-payroll-run' open_run.pk %}" style="font-weight: 600; color: inherit; text-decoration: underline">{% trans "Open it" %}</a>
+                    {% else %}
+                        {% trans "Another company's payroll run is open. The next run can be prepared once it is paid or cancelled." %}
+                    {% endif %}
                 </div>
-            {% endfor %}
+            {% endif %}
 
             <div class="pr-card">
                 <div class="pr-card-title">{% trans "Prepare a payroll run" %}</div>
@@ -59,7 +64,7 @@
                 <div class="pr-card-title">{% trans "How it works" %}</div>
                 <ol class="pr-steps">
                     <li>{% trans "Preview the period and create the run. Its expenses are reserved, so no other run can pay them twice." %}</li>
-                    <li>{% trans "Download the Excel or CSV file. Paste the Payroll_Summary rows into the salary workbook (one row per employee, matched by company email)." %}</li>
+                    <li>{% if sheet.configured %}{% trans "Horilla writes the run to the payroll Google Sheet straight away. The salary workbook picks up each employee's expense total by company email; nothing to copy." %}{% else %}{% trans "Download the Excel or CSV file and paste the Payroll_Summary rows into the salary workbook (matched by company email)." %}{% endif %}</li>
                     <li>{% trans "After the salaries are sent, click Mark as paid. Each employee is notified and their expenses show as Paid." %}</li>
                 </ol>
             </div>
@@ -73,7 +78,8 @@
                             <th>{% trans "Period" %}</th>
                             <th class="pr-num">{% trans "Employees" %}</th>
                             <th class="pr-num">{% trans "Expenses" %}</th>
-                            <th class="pr-num">{% trans "Total" %}</th>
+                            <th class="pr-num">{% trans "Total (local)" %}</th>
+                            <th class="pr-num">{% trans "Total CAD" %}</th>
                             <th>{% trans "Status" %}</th>
                             <th>{% trans "Created" %}</th>
                         </tr>
@@ -85,12 +91,13 @@
                                 <td data-label="{% trans 'Period' %}">{{ run.period_start|date:"d M Y" }} – {{ run.period_end|date:"d M Y" }}</td>
                                 <td class="pr-num" data-label="{% trans 'Employees' %}">{{ run.employee_count }}</td>
                                 <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ run.expense_count }}</td>
-                                <td class="pr-num" data-label="{% trans 'Total' %}">{{ run.total_amount }}</td>
+                                <td class="pr-num" data-label="{% trans 'Total (local)' %}">{{ run.total_amount }}</td>
+                                <td class="pr-num" data-label="{% trans 'Total CAD' %}">{{ run.total_cad }}</td>
                                 <td data-label="{% trans 'Status' %}">{% include "expense/_status_badge.html" with status=run.status label=run.get_status_display %}</td>
                                 <td data-label="{% trans 'Created' %}">{{ run.created_at|date:"d M Y" }} · {{ run.created_by_name }}</td>
                             </tr>
                         {% empty %}
-                            <tr><td colspan="7" class="pr-empty">{% trans "No payroll runs yet." %}</td></tr>
+                            <tr><td colspan="8" class="pr-empty">{% trans "No payroll runs yet." %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

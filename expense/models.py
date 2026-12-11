@@ -195,6 +195,14 @@ class PayoutRun(models.Model):
     expense_count = models.PositiveIntegerField(default=0)
     employee_count = models.PositiveIntegerField(default=0)
     total_amount = models.PositiveBigIntegerField(default=0)
+    # Payroll pays in CAD: HR enters the rate when preparing the run, and it
+    # stays fixed, so a paid run is never recalculated.
+    cad_rate = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        verbose_name=_("Local currency per 1 CAD"),
+    )
+    total_cad = models.DecimalField(max_digits=14, decimal_places=2, default=0)
 
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -213,6 +221,9 @@ class PayoutRun(models.Model):
     closed_by_name = models.CharField(max_length=150, blank=True, default="")
     closed_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=300, blank=True, default="")
+    # Last successful write to the payroll Google Sheet, and the last error.
+    sheet_synced_at = models.DateTimeField(null=True, blank=True)
+    sheet_error = models.CharField(max_length=500, blank=True, default="")
 
     class Meta:
         ordering = ["-id"]
@@ -221,6 +232,11 @@ class PayoutRun(models.Model):
 
     def __str__(self):
         return self.code
+
+    @property
+    def handed_off(self):
+        """Payroll may already hold these amounts (downloaded or synced)."""
+        return bool(self.downloaded_at or self.sheet_synced_at)
 
     @property
     def code(self):

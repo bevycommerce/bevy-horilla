@@ -36,6 +36,12 @@ class OverviewTests(TestCase):
             ),
         )
 
+    def setUp(self):
+        # Start each test without a link (the migration sets the company's).
+        PeopleOpsSettings.objects.update_or_create(
+            pk=1, defaults={"insurance_portal_url": ""}
+        )
+
     def expense(self, status, amount=100, vendor="Cafe"):
         return Expense.objects.create(
             employee_id=self.employee,
@@ -69,7 +75,7 @@ class OverviewTests(TestCase):
     def test_employee_sees_in_payroll_and_paid_amounts(self):
         reserved = self.expense(Expense.APPROVED, amount=300)
         run = PayoutRun.objects.create(
-            period_start=date.today(), period_end=date.today()
+            period_start=date.today(), period_end=date.today(), cad_rate=1
         )
         PayoutRunItem.objects.create(
             run=run,
@@ -157,3 +163,23 @@ class OverviewTests(TestCase):
             [str(s["menu"]) for s in people_ops["submenu"]],
             ["Overview", "Insurance Claims"],
         )
+
+
+class DefaultInsuranceLinkTests(TestCase):
+    def test_migration_sets_the_company_portal(self):
+        self.assertEqual(
+            PeopleOpsSettings.load().insurance_portal_url, "https://www.bilil.net:7090/"
+        )
+
+
+class PermissionScreenTests(TestCase):
+    def test_hr_can_grant_the_new_permissions_in_horilla(self):
+        from base.views import _build_permission_matrix
+
+        matrix, _hidden = _build_permission_matrix()
+        rows = {
+            module["app"]: [m["model_name"] for m in module["app_models"]]
+            for module in matrix
+        }
+        self.assertEqual(rows["Expense Submission"], ["expense"])
+        self.assertEqual(rows["People Ops"], ["peopleopssettings"])

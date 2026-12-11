@@ -16,7 +16,7 @@ class PeopleOpsSettings(models.Model):
         blank=True,
         default="",
         verbose_name=_("Insurance claims portal link"),
-        help_text=_("The Google insurance dashboard link employees open."),
+        help_text=_("The insurance claims portal employees open."),
     )
     updated_by_name = models.CharField(max_length=150, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)

@@ -76,7 +76,7 @@ def _hr_queue(user):
     today = timezone.localdate()
     paid_this_month = runs.filter(
         status=PayoutRun.PAID, paid_on__gte=today.replace(day=1)
-    ).aggregate(t=Sum("total_amount"))["t"]
+    ).aggregate(t=Sum("total_cad"))["t"]
     oldest_days = (
         (today - timezone.localtime(review["oldest"]).date()).days
         if review["oldest"]

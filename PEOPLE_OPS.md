@@ -1,46 +1,105 @@
 # People Ops in Horilla
 
-This file covers all People Ops work in the internal HR app: what shipped, one-time setup, how HR uses it, how to test it, and how to roll it back. It replaces `PHASE1_MEDIA_ACCESS.md` and `PHASE2_EXPENSE_REVIEW.md`.
+The single document for People Ops in the internal HR app: what shipped, setup, how HR uses it, how to test it, the key decisions, and rollback.
 
-| Part | What it gives HR | Status |
+| Part | What it gives HR | Where |
 |---|---|---|
 | 1. Private files | Uploaded files (passports, receipts, CVs…) open only for people allowed to see the record | On staging (PR #42) |
-| 2. Expense review | HR approves or rejects expenses with a note; employees fix and resubmit; full history | On staging (PR #42) |
-| 3. People Ops page + payroll handoff | One overview page for HR and employees; approved expenses go to payroll as one Excel/CSV file and are marked paid; link to the insurance claims portal | This branch: `feat/people-ops-hub-payroll-handoff` |
+| 2. Expense review | HR approve or reject expenses with a note; employees fix and resubmit; full history | On staging (PR #42) |
+| 3. People Ops page, payroll sync, insurance link | One overview page; approved expenses go to the payroll Google Sheet automatically and are marked paid; insurance portal link; old demo pages retired | Branch `feat/people-ops-hub-payroll-handoff` |
 
 ---
 
-## 1. Setup (one time, after deploying part 3)
+## 1. Setup (one time)
 
-1. **Deploy.** Staging runs `migrate` on boot, which applies `expense.0003_payout_runs` and `people_ops.0001_initial`. Nothing else is needed on the server: no new environment variables, no Google credentials, no new packages.
-2. **HR group permissions**, in the right company (Settings → Permissions, or the group's permission screen). Permissions count per company.
-   - **Expense → Can change expense**: review expenses, and run the payroll handoff.
-   - **Expense → Can view expense**: see every employee in the Expense Log.
-   - **People Ops → Can change People Ops settings**: set the insurance portal link. Superusers can always do this.
-3. **Insurance link.** As HR, open **People Ops → Overview**. Under **Page settings (HR)**, paste the insurance dashboard link (the Google Apps Script `https://script.google.com/.../exec` address) and click **Save**. Employees then see an **Insurance claims** button and an **Insurance Claims** sidebar item. Leave the field empty to hide both.
+### a. Deploy
+
+Staging runs `migrate` on boot. It applies:
+- `expense.0003_payout_runs`
+- `people_ops.0001_initial`
+- `people_ops.0002_insurance_portal_link`, which sets the insurance link to `https://www.bilil.net:7090/`
+
+### b. Give HR their permissions (in Horilla, about 2 minutes)
+
+1. Sign in as a Super Admin. Open **Settings** (gear icon) → **User Group**.
+2. Open the HR group, or create one (e.g. "HR"), and add the HR people to it.
+3. In the group's permissions, tick:
+   - **Expense Submission → Expense → View**: see every employee's expenses.
+   - **Expense Submission → Expense → Change**: review expenses and run payroll.
+   - **People Ops → People Ops settings → Change**: change the insurance link.
+4. Save.
+
+Permissions count per company: assign the group in the company HR works in. To give one person rights without a group, use **Settings → Employee Permissions** instead.
+
+### c. Connect the payroll Google Sheet (a developer, once)
+
+This lets Horilla fill the payroll sheet by itself, so HR never uploads or copies a file.
+
+1. In Google Cloud, create a **service account** (or reuse the one leave approvers already use) and download its JSON key. Enable the **Google Sheets API** for the project.
+2. Create (or pick) the **expenses-for-payroll** Google Sheet. **Share** it with the service account's email (`…@….iam.gserviceaccount.com`) as **Editor**.
+3. In the **server `.env`** (never in git), set:
+   ```
+   PAYROLL_EXPENSE_SHEET_ID=<the sheet ID, or its full link>
+   ```
+   and make the key available in **one** of these ways:
+   - `PAYROLL_SHEET_KEY_FILE=/app/secrets/<key>.json`
+   - `GOOGLE_SERVICE_ACCOUNT_JSON=<the key JSON on one line>`
+   - nothing extra: if `LEAVE_APPROVER_SHEET_KEY_FILE` is already set, that key is reused
+4. Restart the app. **Expenses → Payroll Handoff** now shows **● Connected**.
+
+Until this is done, everything works the same, except HR use **Download Excel/CSV** instead of the automatic sheet.
+
+### d. Link the salary workbook to the sheet (HR or Finance, once)
+
+Horilla writes a tab called **`Horilla Expenses`** into the expenses sheet:
+- `B2`: sync status. `COMPLETE` when finished; `SYNCING` while writing; `CANCELLED` after a cancel.
+- `B3`: Run ID.
+- `B4`: expense period.
+- `B5`: run status (`READY` / `PAID`).
+- `B6`: CAD rate.
+- From row 10: **Company Email | Employee | Employee ID | Expenses (local) | Expenses CAD | Expenses**. There is one row per active employee: zero if they had no expenses, so a missing row really means a problem.
+
+In the **salary workbook**:
+
+1. Add a tab `Expense_Import`. In `A1`:
+   ```
+   =IMPORTRANGE("<expenses sheet link>","'Horilla Expenses'!A1:F2000")
+   ```
+   Click **Allow access** once.
+2. On the payroll tab (company email in `A2`, base salary in `B2`), the **Expenses CAD** cell `C2`:
+   ```
+   =IF(Expense_Import!$B$2<>"COMPLETE","CHECK DATA",IF(SUMPRODUCT(--(Expense_Import!$A$10:$A$2000=LOWER(TRIM(A2))))<>1,"CHECK DATA",SUMPRODUCT((Expense_Import!$A$10:$A$2000=LOWER(TRIM(A2)))*Expense_Import!$E$10:$E$2000)))
+   ```
+   **Total Payable** `D2`:
+   ```
+   =IF(ISNUMBER(C2),ROUND(B2+C2,2),"CHECK DATA")
+   ```
+3. Copy both formulas down.
+   - A missing or duplicate email, or a sync that is still running or was cancelled, shows **CHECK DATA**, never a silent zero.
+   - No period or Run ID is needed in payroll.
+   - Base salaries stay only in the salary workbook.
 
 ---
 
-## 2. What HR and employees see
+## 2. How HR use it
 
 ### People Ops page (`/people-ops/`, sidebar **People Ops → Overview**)
 
-One page that answers "what needs me today?":
-
-- **HR** (with *Can change expense*) see four tiles, each linking to the place to act:
+- **HR** see four tiles, each linking to where to act:
   - expenses to review, with the total and how many days the oldest has waited
   - approved expenses waiting for payroll
   - payroll runs not yet marked paid
-  - amount reimbursed this month
-- **Everyone** sees their own expenses in plain words:
-  - rejected ones that need a fix, each with a **Fix and resubmit** link
-  - how many are waiting for HR
-  - how many go in the next payroll
-  - what is in the current payroll run
+  - CAD reimbursed this month
+- **Every employee** sees their own expenses:
+  - rejected ones with a **Fix and resubmit** link
+  - what is waiting for HR
+  - what goes in the next payroll
+  - what is in the current payroll
   - what was reimbursed in the last 90 days
-- **Quick actions**: submit an expense, expense log, daily updates, and insurance claims (once the link is set).
+- **Quick actions**: submit an expense, expense log, daily updates, **Insurance claims** (opens `https://www.bilil.net:7090/`).
+- **Page settings (HR)**: change or remove the insurance link. Only `https://` links are accepted.
 
-### Expense review (part 2)
+### Expense life cycle
 
 ```
 Employee submits ──► Submitted ──HR approves──► Approved ──payroll run──► Paid
@@ -49,131 +108,142 @@ Employee submits ──► Submitted ──HR approves──► Approved ──p
                          └──── employee edits & resubmits ◄──┘
 ```
 
-- **Submitted:** waiting for HR. The employee can still edit it.
-- **Approved:** locked. Nobody can change it. It waits for the next payroll run.
-- **Rejected:** HR wrote what to fix. The employee edits and resubmits it, which makes it Submitted again.
-- **Paid** (new in part 3): paid with payroll. Final.
-- **Recorded before review:** every expense that existed before part 2. These never enter review or payroll.
+- Expenses from before part 2 show **Recorded before review** and never enter review or payroll.
+- In **Review Expenses**:
+  - an expense with the same employee, date and amount as another is tagged **Possible duplicate**; its page links to the other one(s)
+  - the **Paid** tab lists what has been paid
 
-Every step is kept in a **history**, which is never overwritten. Both the employee and HR see it on the expense page.
-
-### Payroll handoff (part 3, sidebar **Expenses → Payroll Handoff**)
-
-```
-Approved ──Create payroll run──► in run (Ready for payroll) ──Mark as paid──► Paid
-                                        │
-                                        └──Cancel run (with reason)──► Approved again
-```
+### Payroll, once per pay period (**Expenses → Payroll Handoff**)
 
 1. **Preview.**
-   - Choose the period. The dates start the day after the last run ended, so nothing is skipped.
-   - Older approved expenses that are still unpaid are included by default, so a late approval is never lost. Untick the box to leave them out.
-   - The preview shows the totals per employee (exactly what goes to the salary sheet) and every expense.
-   - It also warns about:
-     - employees with no email in Horilla
-     - expenses dated after the period, which wait for the next run
-2. **Create payroll run.**
-   - This reserves those expenses, so no other run can pay them twice.
-   - The run gets an ID such as `EXP-202612-0007`.
-3. **Download.**
-   - **Excel** has two tabs:
-     - `Payroll_Summary`, one row per employee: Run ID, Employee ID, Employee, Company Email, Period From/To, Expenses, Reimbursement, Status `READY`
-     - `Expenses`, every expense with who approved it
-   - **CSV** contains the summary only.
-   - Paste the summary into the salary workbook and match employees by company email. The salary workbook stays outside Horilla, and no salary data enters Horilla.
-4. **Mark as paid** after salaries are sent.
-   - Enter the payment date and an optional reference (e.g. bank batch).
-   - Every expense in the run becomes **Paid** and gets a history entry. Each employee gets a bell notification.
-5. **Cancel run** (only before it is marked paid).
-   - A reason is required.
-   - If the file was already downloaded, HR must also confirm that payroll will not pay it.
-   - The expenses go back to waiting for payroll.
+   - The dates start the day after the last run ended, so nothing is skipped.
+   - Older approved expenses that were never paid are included by default, so a late approval is never lost.
+   - You see each employee's total and every expense.
+2. **Enter the CAD rate** ("1 CAD = … local currency"). It is pre-filled from the last run, and the CAD total updates as you type.
+3. **Create payroll run.** Its expenses are reserved, so they cannot be paid twice. Horilla writes the run to the payroll Google Sheet straight away, and the salary workbook fills in each employee's **Expenses CAD** by itself.
+4. Pay salaries as usual from the salary workbook.
+5. **Mark as paid.** Enter the payment date and an optional reference. Every expense becomes **Paid**, and each employee gets a notification.
+6. Before payment you may **Cancel run**, with a reason.
+   - If payroll may already have it (sent to the sheet or downloaded), you also confirm that payroll will not pay it.
+   - The sheet then shows `CANCELLED`, so payroll shows CHECK DATA.
+   - The expenses go back to waiting.
 
-The expense page shows each employee where their money is: "added to the next payroll run", then "included in payroll run EXP-…", then "Paid with payroll on …". The **Review Expenses** queue has a **Paid** tab.
+On the run page you can also:
+- **Update sheet again**, which is safe to repeat
+- **Open sheet**
+- **Download Excel** (one row per employee, plus every expense) or **CSV**
 
-### Private files (part 1)
-
-Every uploaded file is served by `base.views.protected_media`. A file that belongs to a private record opens only for people who can see that record in Horilla. Anyone else gets "not found", exactly as for a missing file.
-
-| File | Who can open it |
-|---|---|
-| Employee documents | the employee, their manager, `view_document` |
-| Expense receipts | the employee, `view_expense` or `change_expense` |
-| Leave attachments and comment files | the employee, their manager, that request's leave approvers, `view_leaverequest` |
-| Reimbursement attachments | the employee, their manager, `view_reimbursement` |
-| Contract documents | the employee, their manager, `view_contract` |
-| Disciplinary attachments | the employees named, their managers, `view_disciplinaryaction` |
-| Employee note files | the note's author, the employee's manager, `view_employeenote` |
-| Attendance, shift and work-type request comment files | the employee, their manager, the comment's author, the module's view permission |
-| Face-detection photos | the employee, `view_employeefacedetection` |
-| Helpdesk attachments | whoever can open the ticket |
-| Offboarding files | the leaver, the note's author, managers of that offboarding, `view_offboarding` |
-| CVs, candidate documents, stage notes, survey uploads | recruitment and stage managers of that job, interviewers, onboarding managers, `view_candidate` |
-| Master-import uploads and error files | only the uploader |
-| Google Drive backup OAuth secret | nobody, over the web |
-
-These stay open to anyone signed in, on purpose, because they are shared company files: profile photos, company and leave-type icons, announcement and policy attachments, and asset and project files. The company logo and candidate photos still load on the login and careers pages.
+If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), the run is still created, the reason is shown on the run page, and **Update sheet again** retries it.
 
 ---
 
-## 3. Key decisions
+## 3. Key decisions and why
 
-### Payroll and Google Sheets
+### Payroll
 
-- **Payroll gets a downloaded file, not a live Google Sheets sync.**
-  - A download needs no Google credentials on the server, and no service account with write access to payroll files.
-  - It works with the salary workbook as it is today.
-  - Nothing can be written to the wrong sheet automatically.
-  - The prototype's own runbook already called CSV import "the working recommended path".
-  - The columns and Run ID are designed so a Sheets sync can be added later without changing the data. See Next steps.
-- **No receipt-PDF reading (OCR).** Amounts come from what the employee typed and what HR approved. Reading PDFs automatically is unreliable for receipts and would add a dependency without saving HR a real step.
-- **One expense can be in only one active run.** The database enforces this with a unique constraint, not only the code. Creating a run also re-checks the list under a row lock. If anything changed since the preview (a new approval, another run), nothing is created and HR sees the updated list.
-- **Runs keep a snapshot of who they pay**: name, Employee ID and email as they were when the run was prepared. A later profile change cannot move money to someone else. Totals are kept even after a cancellation.
-- **Mark paid is one step.** The run status, every expense status, the history entries and the notifications are saved together, or not at all.
-- **Spreadsheet safety.** Every text cell in the export is guarded, so a vendor name like `=HYPERLINK(...)` opens as text, not as a formula. This uses the shared `horilla/export_safety.py`.
-- **Amounts are whole numbers in local currency**, as employees enter them. There is no currency conversion.
+- **Payroll gets a Google Sheet sync, not uploads.**
+  - This follows the PM's linked-sheet demo: the expenses source sheet gets totals per company email, and payroll reads them by email with CHECK DATA safeguards.
+  - Horilla writes the sheet when a run is created, paid or cancelled. HR never upload or paste anything.
+  - A download stays available as a backup.
+- **Runs, not "whatever is approved today".** A run freezes exactly which expenses are paid. So:
+  - two clicks, two HR users, or a retry cannot pay one expense twice; the database enforces one active run per expense
+  - a late approval goes into the next run
+  - this is the runbook's "exported is not paid; reserve, then mark paid" rule
+- **One run open at a time.** The sheet shows exactly one run, so payroll never reads a mix. The next run starts once the open one is paid or cancelled.
+- **CAD rate per run, fixed.** Expenses are entered in local currency and payroll pays in CAD.
+  - HR enter the rate when preparing the run. It is saved with the run.
+  - Each employee's total is converted once and rounded to the cent.
+  - A paid run is never recalculated.
+- **A paid run stays frozen.** Marking paid only changes the status in the sheet; amounts never change after that. The run history tab keeps one row per run, updated in place, never duplicated.
+- **Email is the match key, checked before anything is sent.** Only case and outer spaces are normalised; dots and plus signs are kept. An employee with no email, or two people sharing one, blocks the run with their names shown. Payroll never guesses who is who.
+- **Safe sheet writes.**
+  - Status `SYNCING` is written first and `COMPLETE` last, so a half-written sheet always shows CHECK DATA.
+  - Values are written as plain text, so a name like `=IMPORTXML(...)` cannot run as a formula. Downloads are guarded the same way.
+- **No receipt PDF reading.** Amounts come from what the employee entered and HR approved. Reading receipts automatically is unreliable and would not save HR a step.
 
-### Access
+### Access and settings
 
-- **Who does what.** Reviewing expenses and running payroll both use **Can change expense**, so the same HR role handles both and no new role was created. It is per company: HR see and pay only expenses of employees in their selected company.
-- **Insurance stays in Google.** The insurance dashboard (Apps Script reading the claims Sheet) remains the source of truth. Horilla links to it and does not copy claim data. HR set the link in Horilla, so changing it needs no deploy.
+- **Who does what.**
+  - Reviewing and payroll both use **Expense → Change**, so there is no new role.
+  - It is per company: HR see and pay only their company's expenses.
+  - Nobody reviews their own expense, except superusers.
+- **Insurance stays in its own portal.** Horilla links to it (`/people-ops/insurance/` redirects there) and copies no claim data. HR can change the link without a deploy.
+- **Secrets stay on the server.** The Google key and sheet ID live in the server `.env`, never in the repository. This is the same pattern as the leave approvers sheet.
+- **The permission screen now lists Expense and People Ops.**
+  - Before this branch, `expense` was missing from it, so the earlier setup step ("give HR Change expense") could not actually be done in Horilla's UI.
+  - Only the Expense row is shown; the helper tables are hidden.
 
 ### Expense review rules (part 2)
 
-- **Rejecting needs a note.** A rejection with a note is the request for changes; there is no separate "needs changes" state.
-- **No reviewing your own expense.** Another reviewer must decide it; only superusers are exempt.
-- **Receipts are kept.** When editing, an employee can add receipts (10 in total) but cannot delete earlier ones.
-- **No decisions from an old page.** If the expense changed after a page was opened, the action is refused with a clear message.
-- **Notifications.** The employee is told when an expense is approved, rejected or paid. The HR person who rejected an expense is told when it is resubmitted.
-- **Old expenses stay out.** The part-2 migration marked every existing expense "Recorded before review", so nothing old lands in review or payroll.
+- Rejecting needs a note.
+- Receipts can be added but not deleted.
+- Approved expenses are locked.
+- Decisions from an outdated page are refused.
+- Status, history and notification are saved together or not at all.
+- Old expenses never enter review.
 
 ### Private files (part 1)
 
-- **Match by record, not folder.** The rules reuse each module's own permissions, so nobody loses access they had through normal screens.
-- **Fail closed.** If a rule hits an error, the file is refused and the error is logged.
-- **No existence leaks.** A refusal looks like "not found", and signed-out visitors go to login whether or not the file exists.
+- A file opens only for people who can see its record.
+- A refusal looks like "not found".
+- Errors fail closed.
+- Avatars, logos and policy files stay open to signed-in users.
+
+### Retired demo routes
+
+- `/hr/`, `/expenses/` and `/insurance/` served the fictional People Operations prototype. Their real versions now exist:
+  - HR portal → Horilla's employee, leave and asset modules
+  - Expenses → the expense app
+  - Insurance → the portal link
+  - Daily updates → the Daily Updates app
+- Those routes and their preview server are removed. Old bookmarks redirect to the real pages.
+- The `prototypes/` folder stays as reference only; nothing serves it.
 
 ---
 
-## 4. What changed (code map)
+## 4. The PM and developer guides: how each point is covered
+
+| Guide requirement (prototype `STAGING_HANDOFF`, `PRODUCTION_ROADMAP`, `PAYROLL_RUNBOOK`, linked-sheet demo) | How it is handled |
+|---|---|
+| Authentication on server, outsiders denied | Every page needs sign-in; payroll needs Expense → Change in the expense's company; tested for employee, other company and signed-out |
+| Employee cannot see others' expenses or receipts | Expense pages and receipt files return "not found" to others (parts 1 and 2) |
+| HR-only approval, agreed self-approval rule | Expense → Change; no reviewing your own expense |
+| Concurrency: no double allocation or payment | Database constraint (one active run per expense); row locks; stale previews refused; one open run |
+| Approved, unpaid, unreserved claims only; late claims not lost | Eligibility rules; older unpaid claims included by default; three-period replay test |
+| Fixed cycles; paid runs frozen; payment date separate | Period starts after the last run; paid runs never recalculate; paid date and reference recorded separately |
+| Exported ≠ paid; cancel after handoff needs acknowledgement | Mark-paid is a separate step; cancelling a downloaded or synced run needs confirmation |
+| Email normalisation, no alias guessing; duplicates and missing block | Lower case and trim only; missing or shared emails block the run |
+| Payroll needs only email + expense-total column; no Run ID in payroll | `Horilla Expenses` tab + IMPORTRANGE formula above |
+| No silent zero: missing, duplicate or incomplete sync shows CHECK DATA | Status cell + exact-one-match formula; zero rows for employees with no expenses |
+| Upsert, never append duplicates; safe retries | Tab rewritten per sync; history upserted by Run ID; **Update sheet again** is idempotent |
+| CAD: rate lock, rounding, no revaluation of paid claims | Rate stored per run; rounded half-up to the cent per employee |
+| Salary data stays outside the portal | Only expense totals are written; base salary only in the workbook |
+| Insurance: keep its own source of truth | Link only; no claim data copied |
+| Secrets not in git; staging isolated | Keys and IDs only in the server `.env` |
+| Duplicate / suspicious claim review | "Possible duplicate" hint (same employee, date, amount) for HR |
+
+**Not covered here** (decisions for PM/Finance, or later work):
+- receipt-content hashing and malware scanning of uploads
+- an automatic FX source (HR enter the rate today)
+- expense categories and limits
+- retention policy
+
+---
+
+## 5. Code map
 
 | Area | Files |
 |---|---|
-| Private files | `base/media_access.py`, `base/views.py` (`protected_media`), `base/tests/test_protected_media_access.py` |
-| Expense review | `expense/models.py` (`Expense.status`, `ExpenseReview`), `expense/views.py`, `expense/access.py` (company scope), `expense/migrations/0002_*`, templates `expense_detail`, `expense_review`, `expense_form`, `expense_log` |
-| Payroll handoff | `expense/payroll.py`, `expense/models.py` (`PayoutRun`, `PayoutRunItem`, `Expense.PAID`), `expense/migrations/0003_payout_runs.py`, templates `payroll_home`, `payroll_prepare`, `payroll_run`, `_payroll_styles` |
-| People Ops page | new app `people_ops/`: `views.py`, `models.py` (`PeopleOpsSettings`), `sidebar.py`, `urls.py`, `templates/people_ops/overview.html`, `migrations/0001_initial.py` |
-| Wiring | `horilla/settings/base.py`: `people_ops` added to `INSTALLED_APPS` and `SIDEBARS`. `horilla/urls.py`: `/people-ops/` now serves the real page instead of the prototype launcher |
-
-**Schema changes** (committed migrations, applied by `migrate` on boot):
-- `expense.0003_payout_runs` adds the `PayoutRun` and `PayoutRunItem` tables, and the `paid` choice on expense status and history.
-- `people_ops.0001_initial` adds the `PeopleOpsSettings` table.
-
-Payroll calculation, login and the existing permission checks are untouched.
+| Private files | `base/media_access.py`, `base/views.py` (`protected_media`) |
+| Expense review | `expense/models.py`, `expense/views.py`, `expense/access.py`, `expense/migrations/0002_*` |
+| Payroll runs + sync | `expense/payroll.py`, `expense/sheets.py`, `expense/models.py` (`PayoutRun`, `PayoutRunItem`), `expense/migrations/0003_payout_runs.py`, templates `payroll_*` |
+| People Ops page | `people_ops/` (views, models, sidebar, templates, migrations) |
+| Wiring | `horilla/settings/base.py`: `people_ops` added to `INSTALLED_APPS` and `SIDEBARS`. `horilla/urls.py`: real `/people-ops/`, redirects for retired routes. `expense/apps.py` and `people_ops/apps.py`: list them on the permission screen. `.env.dist`: the payroll sheet settings |
+| Removed | `horilla/people_operations_preview.py`, `prototypes/…/tests/test_django_preview.py` |
 
 ---
 
-## 5. How to test
+## 6. How to test
 
 ### Automated
 
@@ -181,71 +251,58 @@ Payroll calculation, login and the existing permission checks are untouched.
 python manage.py test expense people_ops base.tests.test_protected_media_access
 ```
 
-- `expense`: 54 tests (review workflow, payroll runs, exports, company scope, migration).
-- `people_ops`: 8 tests.
-- Media access: 31 tests.
+- `expense`: 75 tests (review, payroll runs, CAD, one open run, email checks, sheet sync with a fake Google API, three-period replay, duplicates, retired routes)
+- `people_ops`: 10 tests
+- Media access: 31 tests
 
-All pass on SQLite and on PostgreSQL.
+A wider run on PostgreSQL (expense, people_ops, base, horilla, daily_updates, horilla_documents, employee, payroll, horilla_crumbs, leave) is 1,774 tests. All pass except `base.tests.test_demo_date_windows.test_inventory_covers_every_sidebar_app`, which already fails on `staging` (the demo-data list never included `expense`).
 
-Wider runs on PostgreSQL:
-- `expense people_ops horilla_crumbs employee payroll`: 1,106 tests pass.
-- `horilla base daily_updates horilla_documents`: everything passes except `base.tests.test_demo_date_windows.test_inventory_covers_every_sidebar_app`. That test already fails on `staging`, because `expense` was never added to the demo-data inventory; it now trips on `people_ops` first, for the same reason.
-
-`makemigrations --check` reports nothing missing.
+Also checked on a real running server (fresh PostgreSQL, all migrations, and the rollback rehearsed):
+- 34 end-to-end checks over HTTP as two employees and HR: submit, duplicate hint, approve and reject, overview, preview, rate check, run, CAD totals, Excel and CSV, one open run, employee view, mark paid, cancel with confirmation, insurance redirect, retired routes, signed-out redirect, sidebar per role
+- desktop and phone screenshots, with no sideways scrolling
+- the real group-permission form lists Expense Submission and People Ops
 
 ### Click-test on staging (about 15 minutes)
 
-You need **Employee** (a normal account), **HR** (the permissions in Setup), and optionally a **third employee**.
+You need **Employee**, **HR** (setup step b), and optionally a **third employee**.
 
 | # | Who | Do this | You should see |
 |---|---|---|---|
-| 1 | Employee | Sidebar → **People Ops → Overview** | A greeting, **Your expenses** ("Nothing open…" if none), Quick actions. No "Waiting on HR" tiles. |
-| 2 | HR | Same page. Paste the insurance link under **Page settings**, **Save**. | Four HR tiles. After saving: an **Insurance claims** button, and **Insurance Claims** in the sidebar. |
-| 3 | HR | Try saving `http://example.com` as the link. | Refused: "Enter a full https:// link". |
-| 4 | Employee | Submit two expenses with receipts. | The overview says 2 are waiting for HR review. |
-| 5 | HR | Overview → **Expenses to review** tile → approve one, reject the other with a note. | The tile count drops. |
-| 6 | Employee | Overview. | "Needs your fix" with a **Fix and resubmit** link, and "1 approved expense will go in the next payroll". |
-| 7 | HR | **Expenses → Payroll Handoff** → **Preview**. | The approved expense, a per-employee total and the company email. |
-| 8 | HR | In another tab, approve a second expense. Back in the first tab, click **Create payroll run**. | "The expenses waiting for payroll changed…" and the updated list. Click **Create payroll run** again: the run page opens. |
-| 9 | HR | **Download Excel** and open it. | Two tabs, `Payroll_Summary` and `Expenses`, with correct totals. |
-| 10 | Employee | Open the expense. | "Approved and included in payroll run EXP-…". |
-| 11 | HR | **Payroll Handoff** → **Preview** again. | "Every approved expense is already in a payroll run." |
-| 12 | HR | Open the run → **Mark as paid** with today's date and a reference. | The status is Paid, with the reference shown. |
-| 13 | Employee | Bell icon, then open the expense. | A notification. The expense shows **Paid** with history ending "Paid… run EXP-…". There is no Edit button. |
-| 14 | HR | Create a run, download it, then **Cancel this run** with a reason. | It asks you to confirm payroll will not pay it. After cancelling, the expenses are back in Preview. |
-| 15 | Third employee | Paste the run link `/expense/payroll/<id>/` and an expense link. | Not allowed / not found. |
-| 16 | Anyone | Glance at the overview and payroll pages on a phone. | Tables turn into cards. Nothing overflows. |
-
-The part-2 review flow and the part-1 file checks keep their earlier click-tests. In short:
-- a third employee gets "not found" for someone else's receipt link, and signed-out users are sent to login for both real and fake file links
-- rejecting without a note is refused
-- HR cannot decide their own expense
-- approving from a page opened before the employee's edit is refused
+| 1 | Super Admin | Settings → User Group → HR group | **Expense Submission** and **People Ops** are listed; tick the three permissions |
+| 2 | Employee | Sidebar → **People Ops** | Greeting, "Your expenses", Quick actions with **Insurance claims** (opens the bilil portal) |
+| 3 | Employee | Submit three expenses, two with the same date and amount | The overview says they're waiting for HR |
+| 4 | HR | **Expenses to review** tile | The two lookalikes are tagged **Possible duplicate** |
+| 5 | HR | Approve two, reject one with a note | The employee's overview shows **Needs your fix** |
+| 6 | HR | **Expenses → Payroll Handoff → Preview**, rate 88.5, **Create payroll run** | The run page shows local and CAD totals. If the sheet is connected: "The payroll Google Sheet is updated" |
+| 7 | HR | **Open sheet** | Tab `Horilla Expenses`: B2 = COMPLETE; the employee's row has the CAD total; others show 0 |
+| 8 | HR | Try **Preview** again | "Run … is still open"; the create button is disabled |
+| 9 | Employee | Open an approved expense | "Included in payroll run EXP-…" |
+| 10 | HR | **Mark as paid** with today's date | Status Paid; the employee is notified; the expense shows **Paid** |
+| 11 | HR | Make another run, then **Cancel this run** | It asks you to confirm payroll won't pay it; the sheet shows CANCELLED |
+| 12 | Anyone | Open `/hr/`, `/expenses/`, `/insurance/` | Redirect to People Ops, Expense Log, insurance portal |
+| 13 | Third employee | Paste a payroll run link | Not allowed |
+| 14 | Anyone | The pages on a phone | They stack into cards; nothing scrolls sideways |
 
 ---
 
-## 6. Rollback
+## 7. Rollback
 
-Order matters: reverse a migration **while its code is still deployed**.
+Reverse migrations **while the code is still deployed**, from the deploy process (not by hand on the server):
 
-- **Part 3:**
-  1. Run `python manage.py migrate expense 0002` and `python manage.py migrate people_ops zero` from the deploy process. Do not run them by hand on the server.
-  2. Then deploy the reverted code.
-  - Before reversing, set any **Paid** expenses back to **Approved**, or they will hold a status the old code does not know.
-  - Payroll runs and the insurance link setting are removed; expenses and their history stay.
-- **Part 2:** `migrate expense 0001` while part 2 is deployed, then revert. Expense status and history are removed; expenses stay.
-- **Part 1:** revert the commit. There is no data to undo.
+1. Set any **Paid** expenses back to **Approved** first.
+2. Run `migrate people_ops zero` and `migrate expense 0002`.
+3. Then deploy the reverted code.
+
+This path was rehearsed locally (reverse, then reapply).
+
+To undo part 2: run `migrate expense 0001`, then revert. To undo part 1: revert the commit.
 
 ---
 
-## 7. Known limits and next steps
+## 8. Remaining / next
 
-- **Google Sheets sync (optional, later).** If HR want payroll to read Horilla directly, add a "Send to Google Sheet" button on the run page. It would upsert the same `Payroll_Summary` rows, keyed by Run ID + email, into an expense-only Sheet that the salary workbook reads with `IMPORTRANGE`. That needs:
-  - a Google service account
-  - its key in the server `.env`
-  - a chosen Sheet
-  Payroll keeps working with the download in the meantime.
-- **Prototype routes.** `/hr/`, `/expenses/` and `/insurance/` still serve the fictional People Operations prototype (from `prototypes/`). The prototype's launcher is no longer linked from `/people-ops/`. Remove these routes once nobody needs the demo.
-- **S3 storage.** If files ever move to S3, links would bypass the part-1 check. Staging uses local disk.
-- **OAuth secret file.** The Google Drive backup secret is refused over the web but still sits in the media folder. Moving it needs its own change.
-- **Layout.** The pages were checked through automated rendering, not by eye in a browser. Please glance at them on desktop and phone during HR testing.
+- **Connect the Google Sheet on staging** (setup step c). It needs a service account key, so it can only be done on the server. The sync was tested against a fake Google API; the first real run should be checked by eye (click-test steps 6–7).
+- **Insurance portal reachability.** `https://www.bilil.net:7090/` did not answer from the developer machine (it may only allow certain networks). Open it once from the office network.
+- **Docker build.** The local image build failed because Docker could not reach the Debian package mirror. The app was verified natively against PostgreSQL instead.
+- **PM/Finance decisions:** an FX source (or keep entering the rate), expense categories and limits, receipt retention, malware scanning.
+- **Known limits from part 1:** S3 storage would bypass the file checks (staging uses local disk); the old Google Drive backup secret still sits in the media folder.

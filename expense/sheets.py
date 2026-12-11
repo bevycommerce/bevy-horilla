@@ -223,13 +223,12 @@ def _cell(value):
     return str(value)
 
 
-def write_run(run, rows, client=None, on_publish=None):
+def write_run(run, rows, client=None):
     """
     Rewrite the Horilla tab with ``run`` and its ``rows`` (dicts with
     employee_email, employee_name, employee_badge, total, total_cad, count),
     upsert the run's history row, and only then mark the tab COMPLETE, so any
-    earlier failure leaves it unreadable to payroll. ``on_publish`` is called
-    just before that last step. Raises SheetSyncError.
+    earlier failure leaves it unreadable to payroll. Raises SheetSyncError.
     """
     client = client or SheetClient()
     missing = [t for t in (TAB, HISTORY_TAB) if t not in client.tabs()]
@@ -273,8 +272,6 @@ def write_run(run, rows, client=None, on_publish=None):
     if run.status == "cancelled":
         client.write(f"'{TAB}'!A2:B2", [["Sync status", "CANCELLED"]])
     else:
-        if on_publish:
-            on_publish()
         client.write(f"'{TAB}'!A2:B2", [["Sync status", "COMPLETE"]])
 
 

@@ -181,7 +181,8 @@ class SheetSyncTests(PayrollBase):
         run = self.create_run()
         run.refresh_from_db()
         self.assertEqual(run.status, PayoutRun.PREPARED)
-        self.assertIsNone(run.sheet_synced_at)
+        # Recorded as sent even though it failed: a cancel will ask to confirm.
+        self.assertIsNotNone(run.sheet_synced_at)
         self.assertIn("refused", run.sheet_error)
         self.assertContains(
             self.last_response, "Could not update the payroll Google Sheet"
@@ -508,7 +509,30 @@ class ReviewFindingTests(PayrollBase):
         self.assertEqual(
             self.fake.cells[f"'{sheets.TAB}'!A2:B2"], [["Sync status", "SYNCING"]]
         )
-        self.assertIsNone(run.sheet_synced_at)
+        self.assertEqual(run.sheet_error, "boom")
+
+    def test_a_crash_after_publishing_still_counts_as_handed_off(self, _on):
+        self.expense(self.alice, 100)
+        write_run = sheets.write_run
+
+        class Crash(BaseException):
+            pass
+
+        def write_then_crash(*args, **kwargs):
+            write_run(*args, **kwargs)
+            raise Crash  # rolls the sync's transaction back
+
+        with mock.patch("expense.sheets.write_run", write_then_crash):
+            with self.assertRaises(Crash):
+                self.create_run()
+        run = PayoutRun.objects.get()
+        self.assertTrue(run.handed_off)
+        self.assertIn("did not finish", run.sheet_error)
+        self.client.post(
+            reverse("expense-payroll-cancel", args=[run.pk]), {"reason": "x"}
+        )
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
 
     def test_a_download_that_loses_to_a_cancel_hands_out_nothing(self, _on):
         self.expense(self.alice, 100)

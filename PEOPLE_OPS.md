@@ -161,6 +161,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
   - Status `SYNCING` is written first and `COMPLETE` last, after the history row, so a half-written sheet always shows CHECK DATA.
   - Syncs run one at a time. A cancel or mark-paid waits for one in progress, so old amounts cannot overwrite a cancellation.
   - If the sheet cannot be updated after a cancel, the run page shows the error and **Update sheet again**.
+  - A run is recorded as sent before anything goes to Google. So even after a failed or interrupted write, cancelling asks HR to confirm payroll will not pay it.
   - Values are written as plain text, so a name like `=IMPORTXML(...)` cannot run as a formula. Downloads are guarded the same way.
 - **No receipt PDF reading.** Amounts come from what the employee entered and HR approved. Reading receipts automatically is unreliable and would not save HR a step.
 
@@ -254,7 +255,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 python manage.py test expense people_ops base.tests.test_protected_media_access
 ```
 
-125 tests: review, payroll runs, CAD, one open run (enforced by the database), email checks against every employee, preview refresh when an email changes, sheet sync with a fake Google API (tests never touch a real sheet), a three-period replay, duplicates, retired routes, People Ops page and settings, and private files.
+126 tests: review, payroll runs, CAD, one open run (enforced by the database), email checks against every employee, preview refresh when an email changes, sheet sync with a fake Google API (tests never touch a real sheet), a three-period replay, duplicates, retired routes, People Ops page and settings, and private files.
 
 Also checked on a real running server (fresh PostgreSQL, all migrations, and the rollback rehearsed):
 - 34 end-to-end checks over HTTP as two employees and HR: submit, duplicate hint, approve and reject, overview, preview, rate check, run, CAD totals, Excel and CSV, one open run, employee view, mark paid, cancel with confirmation, insurance redirect, retired routes, signed-out redirect, sidebar per role

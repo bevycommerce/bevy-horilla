@@ -578,8 +578,15 @@ def sync_to_sheet(request, run, quiet=False):
     run. A failure never undoes the run: HR sees the reason and can retry,
     or download the file instead.
     """
-    if not sheets.is_configured():
+    if not sheets.is_configured() or not owns_sheet(run):
         return False
+    # Recorded, and committed, before anything is sent: whatever fails later,
+    # payroll may hold these amounts, so a cancel must ask and must clear them.
+    # The error stays until the write is known to have finished.
+    PayoutRun.objects.filter(pk=run.pk).update(
+        sheet_synced_at=timezone.now(),
+        sheet_error="The last update did not finish. Try again.",
+    )
     with transaction.atomic():
         # One writer at a time: every sync locks the first run's row, so two
         # can never interleave. Locking this run's row too makes a cancel or
@@ -589,12 +596,9 @@ def sync_to_sheet(request, run, quiet=False):
         if not owns_sheet(run):
             return False
         rows, left_out = sheet_rows(_run_people(run, _run_items(run)))
-        now = timezone.now()
         this = PayoutRun.objects.filter(pk=run.pk)
         try:
-            sheets.write_run(
-                run, rows, on_publish=lambda: this.update(sheet_synced_at=now)
-            )
+            sheets.write_run(run, rows)
         except sheets.SheetSyncError as error:
             this.update(sheet_error=str(error)[:500])
             messages.error(
@@ -610,7 +614,7 @@ def sync_to_sheet(request, run, quiet=False):
                 request, _("Could not update the payroll Google Sheet. Try again.")
             )
             return False
-        this.update(sheet_synced_at=now, sheet_error="")
+        this.update(sheet_synced_at=timezone.now(), sheet_error="")
     if left_out and run.status != PayoutRun.CANCELLED:
         messages.warning(
             request,

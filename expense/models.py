@@ -221,7 +221,8 @@ class PayoutRun(models.Model):
     closed_by_name = models.CharField(max_length=150, blank=True, default="")
     closed_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=300, blank=True, default="")
-    # Last successful write to the payroll Google Sheet, and the last error.
+    # When the run was last sent to the payroll Google Sheet; an error means
+    # that attempt is not known to have finished.
     sheet_synced_at = models.DateTimeField(null=True, blank=True)
     sheet_error = models.CharField(max_length=500, blank=True, default="")
 

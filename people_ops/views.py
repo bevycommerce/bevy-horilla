@@ -1,0 +1,158 @@
+"""
+people_ops/views.py
+
+The People Ops page: one place where an employee sees what needs them, and
+HR sees what is waiting on HR, with links to each workflow.
+"""
+
+from datetime import timedelta
+from urllib.parse import urlsplit
+
+from django.contrib import messages
+from django.db.models import Count, Min, Sum
+from django.http import Http404
+from django.shortcuts import redirect, render
+from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from django.views.decorators.http import require_POST
+
+from expense.access import hr_company_scope, within_scope
+from expense.models import Expense, ExpenseReview, PayoutRun
+from expense.payroll import reserved_ids, visible_runs, waiting_for_payroll
+from horilla.decorators import login_required
+from people_ops.models import PeopleOpsSettings
+
+SETTINGS_PERM = "people_ops.change_peopleopssettings"
+
+
+def can_edit_settings(user):
+    return user.is_superuser or user.has_perm(SETTINGS_PERM)
+
+
+def _employee(user):
+    try:
+        return user.employee_get
+    except Exception:
+        return None
+
+
+def _my_expenses(employee):
+    """What the signed-in employee should know about their own expenses."""
+    if employee is None:
+        return None
+    mine = Expense.objects.filter(employee_id=employee)
+    approved = mine.filter(status=Expense.APPROVED)
+    in_payroll = approved.filter(pk__in=reserved_ids())
+    since = timezone.localdate() - timedelta(days=90)
+    paid = mine.filter(
+        status=Expense.PAID,
+        pk__in=ExpenseReview.objects.filter(
+            action=ExpenseReview.PAID, created_at__date__gte=since
+        ).values("expense_id"),
+    )
+    return {
+        "rejected": list(mine.filter(status=Expense.REJECTED).order_by("-id")[:5]),
+        "submitted": mine.filter(status=Expense.SUBMITTED).count(),
+        "approved_waiting": approved.exclude(pk__in=in_payroll.values("pk")).count(),
+        "in_payroll": in_payroll.count(),
+        "in_payroll_total": in_payroll.aggregate(t=Sum("amount"))["t"] or 0,
+        "paid_total_90d": paid.aggregate(t=Sum("amount"))["t"] or 0,
+    }
+
+
+def _hr_queue(user):
+    """What is waiting on HR, in the companies where this user may review."""
+    scope = hr_company_scope(user, "change_expense")
+    if scope is not None and not scope:
+        return None
+    to_review = within_scope(Expense.objects.filter(status=Expense.SUBMITTED), scope)
+    review = to_review.aggregate(
+        count=Count("id"), total=Sum("amount"), oldest=Min("created_at")
+    )
+    waiting = waiting_for_payroll(scope).aggregate(
+        count=Count("id"), total=Sum("amount")
+    )
+    runs = visible_runs(scope)
+    today = timezone.localdate()
+    paid_this_month = runs.filter(
+        status=PayoutRun.PAID, paid_on__gte=today.replace(day=1)
+    ).aggregate(t=Sum("total_cad"))["t"]
+    oldest_days = (
+        (today - timezone.localtime(review["oldest"]).date()).days
+        if review["oldest"]
+        else None
+    )
+    return {
+        "review_count": review["count"] or 0,
+        "review_total": review["total"] or 0,
+        "review_oldest_days": oldest_days,
+        "payroll_count": waiting["count"] or 0,
+        "payroll_total": waiting["total"] or 0,
+        "open_runs": list(runs.filter(status=PayoutRun.PREPARED).order_by("id")),
+        "paid_this_month": paid_this_month or 0,
+    }
+
+
+@login_required
+def overview(request):
+    settings = PeopleOpsSettings.load()
+    employee = _employee(request.user)
+    hr = (
+        _hr_queue(request.user)
+        if request.user.has_perm("expense.change_expense")
+        else None
+    )
+    return render(
+        request,
+        "people_ops/overview.html",
+        {
+            "first_name": getattr(employee, "employee_first_name", "")
+            or request.user.get_username(),
+            "mine": _my_expenses(employee),
+            "hr": hr,
+            "insurance_url": settings.insurance_portal_url,
+            "settings": settings,
+            "can_edit_settings": can_edit_settings(request.user),
+            "today": timezone.localdate(),
+        },
+    )
+
+
+@login_required
+def insurance(request):
+    """Send the employee to the insurance claims dashboard HR set up."""
+    url = PeopleOpsSettings.load().insurance_portal_url
+    if not url:
+        raise Http404
+    return redirect(url)
+
+
+@login_required
+@require_POST
+def save_settings(request):
+    if not can_edit_settings(request.user):
+        raise Http404
+    url = (request.POST.get("insurance_portal_url") or "").strip()
+    if url:
+        parts = urlsplit(url)
+        if parts.scheme != "https" or not parts.netloc or len(url) > 200:
+            messages.error(
+                request, _("Enter a full https:// link of up to 200 characters.")
+            )
+            return redirect("people-ops")
+    settings = PeopleOpsSettings.load()
+    settings.insurance_portal_url = url
+    employee = _employee(request.user)
+    settings.updated_by_name = (
+        employee.get_full_name() if employee else request.user.get_username()
+    )[:150]
+    settings.save()
+    messages.success(
+        request,
+        (
+            _("Insurance portal link saved.")
+            if url
+            else _("Insurance portal link removed.")
+        ),
+    )
+    return redirect("people-ops")

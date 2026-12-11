@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Max, Sum
+from django.db.models import Exists, Max, OuterRef, Sum
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -22,6 +22,7 @@ from django.views.decorators.http import require_POST
 
 from expense.access import hr_company_scope, within_scope
 from expense.models import Expense, ExpenseProof, ExpenseReview
+from expense.payroll import active_payout
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -50,6 +51,18 @@ REVIEW_NOTE_MAX = 500
 MAX_AMOUNT = 2147483647
 
 logger = logging.getLogger(__name__)
+
+
+def _same_claims():
+    """
+    Other expenses of the same employee on the same date for the same amount:
+    a hint for HR that one receipt may have been submitted twice.
+    """
+    return Expense.objects.filter(
+        employee_id=OuterRef("employee_id"),
+        expense_date=OuterRef("expense_date"),
+        amount=OuterRef("amount"),
+    ).exclude(pk=OuterRef("pk"))
 
 
 def _get_employee(request):
@@ -398,6 +411,21 @@ def expense_detail(request, expense_id):
             ),
             "revision": expense.current_revision(),
             "next": _safe_next(request.GET.get("next")),
+            "payout_run": active_payout(expense),
+            "can_open_run": can_review,
+            "same_claims": (
+                list(
+                    Expense.objects.filter(
+                        employee_id=expense.employee_id,
+                        expense_date=expense.expense_date,
+                        amount=expense.amount,
+                    )
+                    .exclude(pk=expense.pk)
+                    .order_by("id")
+                )
+                if can_review
+                else []
+            ),
         },
     )
 
@@ -414,6 +442,7 @@ def expense_review(request):
         (Expense.SUBMITTED, _("To review")),
         (Expense.APPROVED, _("Approved")),
         (Expense.REJECTED, _("Rejected")),
+        (Expense.PAID, _("Paid")),
     ]
     if status not in {key for key, _label in tabs}:
         status = Expense.SUBMITTED
@@ -427,7 +456,9 @@ def expense_review(request):
     expenses = list(
         expenses.select_related("employee_id")
         .prefetch_related("proofs")
-        .annotate(revision=Max("reviews__id"))
+        .annotate(
+            revision=Max("reviews__id"), possible_duplicate=Exists(_same_claims())
+        )
         .order_by("created_at", "id")
     )
     me = _get_employee(request)

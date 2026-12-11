@@ -69,7 +69,7 @@
                             <td role="cell" data-label="{% trans 'Expense Date' %}">{{ expense.expense_date|date:"d M Y" }}</td>
                             <td role="cell" data-label="{% trans 'Vendor / Company' %}">{{ expense.vendor }}</td>
                             <td role="cell" class="exp-log-desc" data-label="{% trans 'Description' %}">{{ expense.description }}</td>
-                            <td role="cell" data-label="{% trans 'Amount' %}">{{ expense.amount }}</td>
+                            <td role="cell" data-label="{% trans 'Amount' %}">{{ expense.amount }}{% if expense.possible_duplicate %}<div style="margin-top: 4px"><span class="exp-badge exp-badge-rejected" title="{% trans 'Same employee, date and amount as another expense' %}">{% trans "Possible duplicate" %}</span></div>{% endif %}</td>
                             <td role="cell" class="exp-log-proof" data-label="{% trans 'Proof' %}">
                                 <div>{% for proof in expense.proofs.all %}<a href="{{ proof.file.url }}" target="_blank" rel="noopener">{{ proof.original_name }}</a>{% empty %}-{% endfor %}</div>
                             </td>

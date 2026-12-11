@@ -22,6 +22,11 @@ SUBMENUS = [
         "redirect": reverse_lazy("expense-review"),
         "accessibility": "expense.sidebar.review_accessibility",
     },
+    {
+        "menu": _("Payroll Handoff"),
+        "redirect": reverse_lazy("expense-payroll"),
+        "accessibility": "expense.sidebar.review_accessibility",
+    },
 ]
 
 

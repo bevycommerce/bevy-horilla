@@ -19,6 +19,7 @@ Rules (from the People Ops payroll runbook):
 """
 
 import csv
+import hashlib
 import io
 import logging
 from collections import OrderedDict
@@ -27,7 +28,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Min, Q, Sum
+from django.db.models import Count, DateTimeField, Min, Q, Sum, Value
+from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -215,20 +217,55 @@ def _summarise(rows, rate=None):
     return sorted(people.values(), key=lambda p: p["employee_name"].lower())
 
 
+def _roster():
+    """
+    Every active employee, whatever company is selected on screen: the payroll
+    sheet is shared, so who is on it must not depend on who is looking.
+    """
+    return Employee.objects.entire().filter(is_active=True).order_by("pk")
+
+
+def _email_owners(roster, people):
+    """email -> {employee id: name}, over the roster and the people being paid."""
+    owners = {}
+    for employee in roster.select_related("employee_work_info"):
+        identity = _employee_identity(employee)
+        owners.setdefault(identity["employee_email"], {})[employee.pk] = identity[
+            "employee_name"
+        ]
+    for person in people:
+        owners.setdefault(person["employee_email"], {})[person["employee_id"]] = person[
+            "employee_name"
+        ]
+    return owners
+
+
 def identity_problems(people):
     """
     Employees the salary sheet could not match by email: those with no email
-    and those sharing one. Payroll must never guess who is who.
+    and those sharing one with any other employee, paid in this run or not.
+    Payroll must never guess who is who.
     """
+    owners = _email_owners(_roster(), people)
     missing = [p["employee_name"] for p in people if not p["employee_email"]]
-    seen = {}
-    for person in people:
-        if person["employee_email"]:
-            seen.setdefault(person["employee_email"], []).append(
-                person["employee_name"]
-            )
-    shared = {email: names for email, names in seen.items() if len(names) > 1}
+    shared = {
+        p["employee_email"]: sorted(owners[p["employee_email"]].values())
+        for p in people
+        if p["employee_email"] and len(owners[p["employee_email"]]) > 1
+    }
     return missing, shared
+
+
+def _preview_key(expenses):
+    """
+    A fingerprint of what the preview showed: the expenses, their amounts and
+    the emails payroll will match on. A change to any of them refreshes it.
+    """
+    lines = sorted(
+        f"{e.pk}:{e.amount}:{normalise_email(e.employee_id.get_mail())}"
+        for e in expenses
+    )
+    return hashlib.sha256("|".join(lines).encode()).hexdigest()
 
 
 def default_period(scope):
@@ -339,9 +376,7 @@ def payroll_prepare(request):
             "people": people,
             "total": sum(e.amount for e in expenses),
             "older_count": sum(1 for e in expenses if e.is_older),
-            "expense_ids": ",".join(
-                str(e.pk) for e in sorted(expenses, key=lambda e: e.pk)
-            ),
+            "preview_key": _preview_key(expenses),
             "later_count": later,
             "older_left_out": older_left_out,
             "missing_email": missing,
@@ -365,26 +400,14 @@ def _create_run(request, scope, start, end, include_older):
             _("Enter the CAD rate: how much local currency is 1 CAD (e.g. 88.5)."),
         )
         return redirect(back)
-    try:
-        shown = {int(i) for i in request.POST.get("expense_ids", "").split(",") if i}
-    except ValueError:
-        shown = set()
+    still_open = _(
+        "Another payroll run is still open. Mark it paid or cancel it before "
+        "preparing the next one."
+    )
     try:
         with transaction.atomic():
-            # Taking the row lock on open runs serialises run creation: two HR
-            # users cannot open two runs at the same moment.
-            if (
-                PayoutRun.objects.select_for_update()
-                .filter(status=PayoutRun.PREPARED)
-                .exists()
-            ):
-                messages.error(
-                    request,
-                    _(
-                        "Another payroll run is still open. Mark it paid or cancel "
-                        "it before preparing the next one."
-                    ),
-                )
+            if open_run():
+                messages.error(request, still_open)
                 return redirect("expense-payroll")
             expenses = list(
                 eligible_expenses(scope, start, end, include_older).select_for_update(
@@ -393,7 +416,9 @@ def _create_run(request, scope, start, end, include_older):
             )
             # Approvals, cancellations or another run since the preview change
             # what this run would pay: show the new list before taking it.
-            if not expenses or {e.pk for e in expenses} != shown:
+            if not expenses or _preview_key(expenses) != request.POST.get(
+                "preview_key"
+            ):
                 messages.warning(
                     request,
                     _(
@@ -449,7 +474,10 @@ def _create_run(request, scope, start, end, include_older):
                 item.run = run
             PayoutRunItem.objects.bulk_create(items)
     except IntegrityError:
-        # Another run took one of these expenses at the same moment.
+        # Another run was created, or took one of these expenses, just now.
+        if open_run():
+            messages.error(request, still_open)
+            return redirect("expense-payroll")
         messages.warning(
             request,
             _("Another payroll run took some of these expenses. Check the list again."),
@@ -490,45 +518,58 @@ def _run_people(run, items):
     )
 
 
-def sheet_rows(run, people, scope):
+def sheet_rows(people):
     """
     The sheet rows: everyone the run pays, plus every other active employee
-    in ``scope`` with an email at zero. Payroll then finds every employee, and
-    a missing row really means a problem (shown as CHECK DATA), not "no
-    expenses". An email held by two people is left out so it cannot match.
+    with an email at zero. Payroll then finds every employee, and a missing
+    row really means a problem (shown as CHECK DATA), not "no expenses".
+    An email held by two people is left out so it cannot match.
+
+    Returns the rows and the names of paid people left out for that reason.
     """
-    rows = [
-        {
-            "employee_email": p["employee_email"],
-            "employee_name": p["employee_name"],
-            "employee_badge": p["employee_badge"],
-            "total": p["total"],
-            "total_cad": p["total_cad"],
-            "count": p["count"],
-        }
-        for p in people
-    ]
-    paid_ids = {p["employee_id"] for p in people}
-    others = Employee.objects.filter(is_active=True).exclude(pk__in=paid_ids)
-    if scope is not None:
-        others = others.filter(
-            Q(employee_work_info__company_id__in=scope)
-            | Q(employee_work_info__company_id__isnull=True)
+    roster = _roster()
+    owners = _email_owners(roster, people)
+    rows, left_out = [], []
+    for person in people:
+        if len(owners[person["employee_email"]]) > 1:
+            left_out.append(person["employee_name"])
+            continue
+        rows.append(
+            {
+                key: person[key]
+                for key in (
+                    "employee_email",
+                    "employee_name",
+                    "employee_badge",
+                    "total",
+                    "total_cad",
+                    "count",
+                )
+            }
         )
-    taken = {r["employee_email"] for r in rows}
-    zero = {}
-    for employee in others.select_related("employee_work_info"):
+    paid_ids = [p["employee_id"] for p in people]
+    for employee in roster.exclude(pk__in=paid_ids).select_related(
+        "employee_work_info"
+    ):
         identity = _employee_identity(employee)
         email = identity["employee_email"]
-        if not email or email in taken:
-            continue
-        zero.setdefault(email, []).append(identity)
-    for email, matches in zero.items():
-        if len(matches) == 1:
+        if email and len(owners[email]) == 1:
             rows.append(
-                {**matches[0], "total": 0, "total_cad": Decimal("0.00"), "count": 0}
+                {**identity, "total": 0, "total_cad": Decimal("0.00"), "count": 0}
             )
-    return sorted(rows, key=lambda r: r["employee_name"].lower())
+    return sorted(rows, key=lambda r: r["employee_name"].lower()), left_out
+
+
+def owns_sheet(run):
+    """
+    Whether writing ``run`` to the sheet is still right. A cancelled run may
+    only clear what it published itself; no run may overwrite a newer one.
+    """
+    newer = PayoutRun.objects.filter(pk__gt=run.pk)
+    published = Q(sheet_synced_at__isnull=False)
+    if run.status == PayoutRun.CANCELLED:
+        return bool(run.sheet_synced_at) and not newer.filter(published).exists()
+    return not newer.filter(~Q(status=PayoutRun.CANCELLED) | published).exists()
 
 
 def sync_to_sheet(request, run, quiet=False):
@@ -539,30 +580,46 @@ def sync_to_sheet(request, run, quiet=False):
     """
     if not sheets.is_configured():
         return False
-    people = _run_people(run, _run_items(run))
-    rows = sheet_rows(run, people, _scope(request.user))
-    try:
-        sheets.write_run(run, rows)
-    except sheets.SheetSyncError as error:
-        PayoutRun.objects.filter(pk=run.pk).update(sheet_error=str(error)[:500])
-        messages.error(
+    with transaction.atomic():
+        # One writer at a time: every sync locks the first run's row, so two
+        # can never interleave. Locking this run's row too makes a cancel or
+        # mark-paid wait, and what is written is read after both locks.
+        PayoutRun.objects.select_for_update().order_by("pk").first()
+        run = PayoutRun.objects.select_for_update().get(pk=run.pk)
+        if not owns_sheet(run):
+            return False
+        rows, left_out = sheet_rows(_run_people(run, _run_items(run)))
+        now = timezone.now()
+        this = PayoutRun.objects.filter(pk=run.pk)
+        try:
+            sheets.write_run(
+                run, rows, on_publish=lambda: this.update(sheet_synced_at=now)
+            )
+        except sheets.SheetSyncError as error:
+            this.update(sheet_error=str(error)[:500])
+            messages.error(
+                request,
+                _("Could not update the payroll Google Sheet: %(reason)s")
+                % {"reason": error},
+            )
+            return False
+        except Exception:
+            logger.exception("Payroll sheet sync failed for run %s", run.pk)
+            this.update(sheet_error="Unexpected error. Try again.")
+            messages.error(
+                request, _("Could not update the payroll Google Sheet. Try again.")
+            )
+            return False
+        this.update(sheet_synced_at=now, sheet_error="")
+    if left_out and run.status != PayoutRun.CANCELLED:
+        messages.warning(
             request,
-            _("Could not update the payroll Google Sheet: %(reason)s")
-            % {"reason": error},
+            _(
+                "These employees now share an email, so payroll will show CHECK "
+                "DATA for them. Fix their profiles and update the sheet: %(names)s"
+            )
+            % {"names": ", ".join(left_out)},
         )
-        return False
-    except Exception:
-        logger.exception("Payroll sheet sync failed for run %s", run.pk)
-        PayoutRun.objects.filter(pk=run.pk).update(
-            sheet_error="Unexpected error. Try again."
-        )
-        messages.error(
-            request, _("Could not update the payroll Google Sheet. Try again.")
-        )
-        return False
-    now = timezone.now()
-    PayoutRun.objects.filter(pk=run.pk).update(sheet_synced_at=now, sheet_error="")
-    run.sheet_synced_at, run.sheet_error = now, ""
     if not quiet:
         messages.success(request, _("The payroll Google Sheet is updated."))
     return True
@@ -574,7 +631,6 @@ def payroll_run(request, run_id):
     """One run: who it pays, its expenses, sync, download, mark paid or cancel."""
     run = _get_run(request, run_id)
     items = _run_items(run)
-    current = open_run()
     return render(
         request,
         "expense/payroll_run.html",
@@ -585,11 +641,7 @@ def payroll_run(request, run_id):
             "today": timezone.localdate().isoformat(),
             "sheet": sheet_status(),
             # Only the newest run owns the sheet; an older one is history.
-            "can_sync": run.status != PayoutRun.CANCELLED
-            and (current is None or current.pk == run.pk)
-            and not PayoutRun.objects.filter(pk__gt=run.pk)
-            .exclude(status=PayoutRun.CANCELLED)
-            .exists(),
+            "can_sync": owns_sheet(run),
         },
     )
 
@@ -600,12 +652,7 @@ def payroll_run(request, run_id):
 def payroll_sync(request, run_id):
     """Write the run to the payroll Google Sheet again (safe to repeat)."""
     run = _get_run(request, run_id)
-    newer = (
-        PayoutRun.objects.filter(pk__gt=run.pk)
-        .exclude(status=PayoutRun.CANCELLED)
-        .exists()
-    )
-    if run.status == PayoutRun.CANCELLED or newer:
+    if not owns_sheet(run):
         messages.error(
             request, _("Only the latest payroll run can be written to the sheet.")
         )
@@ -693,10 +740,21 @@ def payroll_export(request, run_id, fmt):
         )
         response["Content-Disposition"] = f'attachment; filename="{filename}.xlsx"'
 
-    if run.downloaded_at is None:
-        PayoutRun.objects.filter(pk=run.pk, downloaded_at__isnull=True).update(
-            downloaded_at=timezone.now()
+    # One statement, so it cannot pass a cancel: either the download is on
+    # record first (cancel then asks to confirm) or the file is not handed out.
+    still_live = (
+        PayoutRun.objects.filter(pk=run.pk)
+        .exclude(status=PayoutRun.CANCELLED)
+        .update(
+            downloaded_at=Coalesce(
+                "downloaded_at",
+                Value(timezone.now(), output_field=DateTimeField()),
+            )
         )
+    )
+    if not still_live:
+        messages.error(request, _("A cancelled run cannot be downloaded."))
+        return redirect("expense-payroll-run", run_id=run.pk)
     return response
 
 
@@ -858,8 +916,10 @@ def payroll_cancel(request, run_id):
     )
     # Payroll must stop reading the cancelled amounts: the sheet shows
     # CANCELLED and no rows, so every payroll lookup shows CHECK DATA.
-    if run.sheet_synced_at:
-        sync_to_sheet(request, run, quiet=True)
+    if run.sheet_synced_at and sheets.is_configured():
+        if not sync_to_sheet(request, run, quiet=True):
+            # Stay on the run, where the error and the retry button are.
+            return redirect("expense-payroll-run", run_id=run_id)
     return redirect("expense-payroll")
 
 

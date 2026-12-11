@@ -7,6 +7,7 @@ frees its expenses). An expense can be in only one active run.
 import csv
 import io
 from datetime import date, timedelta
+from unittest import mock
 
 from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, transaction
@@ -48,6 +49,13 @@ class PayrollBase(TestCase):
         grant(cls.hr_user, "change_expense", "view_expense")
 
     def setUp(self):
+        # Never reach a real sheet, whatever the developer's .env holds.
+        patcher = mock.patch.dict(
+            "os.environ",
+            {"PAYROLL_EXPENSE_SHEET_ID": "", "GOOGLE_SERVICE_ACCOUNT_JSON": ""},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.client.force_login(self.hr_user)
 
     def expense(
@@ -79,14 +87,14 @@ class PayrollBase(TestCase):
 
     def create_run(self, start=None, end=TODAY, older="1", rate="100"):
         start = start or TODAY.replace(day=1)
-        shown = self.preview(start, end, older).context["expense_ids"]
+        shown = self.preview(start, end, older).context["preview_key"]
         self.last_response = self.client.post(
             reverse("expense-payroll-prepare"),
             {
                 "from": start.isoformat(),
                 "to": end.isoformat(),
                 "older": older,
-                "expense_ids": shown,
+                "preview_key": shown,
                 "rate": rate,
             },
             follow=True,
@@ -150,7 +158,7 @@ class PrepareRunTests(PayrollBase):
     def test_stale_preview_is_refused(self):
         self.expense(self.alice, 100)
         start = TODAY.replace(day=1)
-        shown = self.preview(start, TODAY).context["expense_ids"]
+        shown = self.preview(start, TODAY).context["preview_key"]
         self.expense(self.bob, 70)  # approved after the preview was opened
         response = self.client.post(
             reverse("expense-payroll-prepare"),
@@ -158,7 +166,7 @@ class PrepareRunTests(PayrollBase):
                 "from": start.isoformat(),
                 "to": TODAY.isoformat(),
                 "older": "1",
-                "expense_ids": shown,
+                "preview_key": shown,
                 "rate": "100",
             },
             follow=True,
@@ -176,7 +184,10 @@ class PrepareRunTests(PayrollBase):
         expense = self.expense(self.alice, 100)
         run = self.create_run()
         other = PayoutRun.objects.create(
-            period_start=TODAY, period_end=TODAY, cad_rate=1
+            period_start=TODAY,
+            period_end=TODAY,
+            cad_rate=1,
+            status=PayoutRun.PAID,
         )
         with self.assertRaises(IntegrityError), transaction.atomic():
             PayoutRunItem.objects.create(

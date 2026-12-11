@@ -34,7 +34,7 @@
                 </div>
             {% endif %}
 
-            {% if run.status != "cancelled" %}
+            {% if run.status != "cancelled" or run.sheet_synced_at %}
                 <div class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
                     <div>
                         <div class="pr-card-title" style="margin-bottom: 2px">{% trans "Payroll Google Sheet" %}</div>

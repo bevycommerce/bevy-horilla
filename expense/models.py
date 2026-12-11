@@ -229,6 +229,15 @@ class PayoutRun(models.Model):
         ordering = ["-id"]
         verbose_name = _("Payroll run")
         verbose_name_plural = _("Payroll runs")
+        constraints = [
+            # The database itself refuses a second open run, even when two
+            # people create one at the same moment.
+            models.UniqueConstraint(
+                fields=["status"],
+                condition=models.Q(status="prepared"),
+                name="one_prepared_payout_run",
+            )
+        ]
 
     def __str__(self):
         return self.code

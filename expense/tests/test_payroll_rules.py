@@ -8,12 +8,13 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.db import IntegrityError, transaction
 from django.urls import reverse
 
-from expense import sheets
+from expense import payroll, sheets
 from expense.models import Expense, PayoutRun
 from expense.tests.test_payroll import TODAY, PayrollBase
-from horilla.testkit import make_employee, make_user
+from horilla.testkit import make_company, make_employee, make_user
 
 
 class FakeSheets:
@@ -417,3 +418,117 @@ class KeySourceTests(PayrollBase):
         env["LEAVE_APPROVER_SHEET_KEY_FILE"] = "/nonexistent/key.json"
         with mock.patch.dict("os.environ", env):
             self.assertFalse(sheets.is_configured())
+
+
+@mock.patch("expense.sheets.is_configured", return_value=True)
+class ReviewFindingTests(PayrollBase):
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeSheets()
+        patcher = mock.patch("expense.sheets.SheetClient", return_value=self.fake)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def emails(self):
+        key = [k for k in self.fake.cells if k.startswith(f"'{sheets.TAB}'!A9")]
+        return [r[0] for r in self.fake.cells[key[-1]][1:]]
+
+    def test_database_refuses_a_second_open_run(self, _on):
+        fields = dict(period_start=TODAY, period_end=TODAY, cad_rate=1)
+        PayoutRun.objects.create(**fields)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PayoutRun.objects.create(**fields)
+        PayoutRun.objects.create(status=PayoutRun.PAID, **fields)
+
+    def test_email_changed_after_preview_refreshes_it(self, _on):
+        self.expense(self.alice, 100)
+        start = TODAY.replace(day=1)
+        key = self.preview(start, TODAY).context["preview_key"]
+        self.alice.employee_work_info.email = "new@test.horilla"
+        self.alice.employee_work_info.save()
+        self.client.post(
+            reverse("expense-payroll-prepare"),
+            {"from": start, "to": TODAY, "preview_key": key, "rate": "1"},
+        )
+        self.assertFalse(PayoutRun.objects.exists())
+
+    def test_email_shared_with_someone_not_paid_blocks_the_run(self, _on):
+        self.expense(self.alice, 100)
+        type(self.bob.employee_work_info).objects.entire().filter(
+            employee_id=self.bob
+        ).update(email="PAY-ALICE@test.horilla ")
+        self.assertIsNone(self.create_run())
+
+    def test_sharing_after_preparation_is_left_out_with_a_warning(self, _on):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        type(self.bob.employee_work_info).objects.entire().filter(
+            employee_id=self.bob
+        ).update(email="pay-alice@test.horilla")
+        response = self.client.post(
+            reverse("expense-payroll-sync", args=[run.pk]), follow=True
+        )
+        self.assertNotIn("pay-alice@test.horilla", self.emails())
+        self.assertContains(response, "share an email")
+
+    def test_other_companies_stay_on_the_sheet_whatever_is_selected(self, _on):
+        make_employee(company=make_company("Other Co"), email="far@test.horilla")
+        session = self.client.session
+        session["selected_company"] = str(self.company.pk)
+        session.save()
+        self.expense(self.alice, 100)
+        self.create_run()
+        self.assertIn("far@test.horilla", self.emails())
+
+    def test_failed_cancellation_write_can_be_retried(self, _on):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        self.fake.fail = True
+        response = self.client.post(
+            reverse("expense-payroll-cancel", args=[run.pk]),
+            {"reason": "x", "confirm": "1"},
+            follow=True,
+        )
+        self.assertContains(response, "Update sheet again")
+        self.assertContains(response, "Last update failed")
+        self.fake.fail = False
+        self.client.post(reverse("expense-payroll-sync", args=[run.pk]))
+        self.assertEqual(
+            self.fake.cells[f"'{sheets.TAB}'!A2:B2"], [["Sync status", "CANCELLED"]]
+        )
+
+    def test_history_failure_leaves_the_tab_unreadable(self, _on):
+        self.expense(self.alice, 100)
+        with mock.patch(
+            "expense.sheets._upsert_history",
+            side_effect=sheets.SheetSyncError("boom"),
+        ):
+            run = self.create_run()
+        run.refresh_from_db()
+        self.assertEqual(
+            self.fake.cells[f"'{sheets.TAB}'!A2:B2"], [["Sync status", "SYNCING"]]
+        )
+        self.assertIsNone(run.sheet_synced_at)
+
+    def test_a_download_that_loses_to_a_cancel_hands_out_nothing(self, _on):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        original = payroll._run_items
+
+        def cancel_meanwhile(r):
+            items = original(r)
+            PayoutRun.objects.filter(pk=r.pk).update(status=PayoutRun.CANCELLED)
+            return items
+
+        with mock.patch("expense.payroll._run_items", cancel_meanwhile):
+            response = self.client.get(
+                reverse("expense-payroll-export", args=[run.pk, "csv"])
+            )
+        self.assertEqual(response.status_code, 302)
+
+    def test_key_that_is_not_an_object_means_not_connected(self, _on):
+        with mock.patch.dict(
+            "os.environ", {"GOOGLE_SERVICE_ACCOUNT_JSON": '["invalid"]'}
+        ):
+            self.assertIsNone(sheets._key_info())
+            self.assertEqual(sheets.service_account_email(), "")

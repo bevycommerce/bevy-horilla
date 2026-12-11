@@ -82,6 +82,18 @@ def sheet_id():
     return match.group(1) if match else value
 
 
+def _parse_key(read, source):
+    """The key as a dict, or None: a broken key must not break the pages."""
+    try:
+        info = read()
+    except (OSError, ValueError):
+        info = None
+    if not isinstance(info, dict):
+        logger.error("The payroll sheet key in %s is not a valid key", source)
+        return None
+    return info
+
+
 def _key_info():
     """
     The service account key: inline JSON, or a key file. Without a payroll
@@ -90,11 +102,7 @@ def _key_info():
     """
     raw = (os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON") or "").strip()
     if raw:
-        try:
-            return json.loads(raw)
-        except ValueError:
-            logger.error("GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON")
-            return None
+        return _parse_key(lambda: json.loads(raw), "GOOGLE_SERVICE_ACCOUNT_JSON")
     path = (
         os.environ.get("PAYROLL_SHEET_KEY_FILE")
         or os.environ.get("LEAVE_APPROVER_SHEET_KEY_FILE")
@@ -102,12 +110,12 @@ def _key_info():
     ).strip()
     if not path or not os.path.isfile(path):
         return None
-    try:
+
+    def read():
         with open(path, encoding="utf-8") as handle:
             return json.load(handle)
-    except (OSError, ValueError):
-        logger.error("The payroll sheet key file %s could not be read", path)
-        return None
+
+    return _parse_key(read, path)
 
 
 def is_configured():
@@ -215,11 +223,13 @@ def _cell(value):
     return str(value)
 
 
-def write_run(run, rows, client=None):
+def write_run(run, rows, client=None, on_publish=None):
     """
     Rewrite the Horilla tab with ``run`` and its ``rows`` (dicts with
     employee_email, employee_name, employee_badge, total, total_cad, count),
-    then upsert the run's history row. Raises SheetSyncError.
+    upsert the run's history row, and only then mark the tab COMPLETE, so any
+    earlier failure leaves it unreadable to payroll. ``on_publish`` is called
+    just before that last step. Raises SheetSyncError.
     """
     client = client or SheetClient()
     missing = [t for t in (TAB, HISTORY_TAB) if t not in client.tabs()]
@@ -258,12 +268,14 @@ def write_run(run, rows, client=None):
     client.write(
         f"'{TAB}'!A{FIRST_DATA_ROW - 1}:F{FIRST_DATA_ROW - 1 + len(body) - 1}", body
     )
-    if run.status != "cancelled":
-        client.write(f"'{TAB}'!A2:B2", [["Sync status", "COMPLETE"]])
-    else:
-        client.write(f"'{TAB}'!A2:B2", [["Sync status", "CANCELLED"]])
-
     _upsert_history(client, run, status, now)
+
+    if run.status == "cancelled":
+        client.write(f"'{TAB}'!A2:B2", [["Sync status", "CANCELLED"]])
+    else:
+        if on_publish:
+            on_publish()
+        client.write(f"'{TAB}'!A2:B2", [["Sync status", "COMPLETE"]])
 
 
 def _upsert_history(client, run, status, now):

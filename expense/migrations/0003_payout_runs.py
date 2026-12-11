@@ -52,6 +52,7 @@ class Migration(migrations.Migration):
                 'verbose_name': 'Payroll run',
                 'verbose_name_plural': 'Payroll runs',
                 'ordering': ['-id'],
+                'constraints': [models.UniqueConstraint(condition=models.Q(('status', 'prepared')), fields=('status',), name='one_prepared_payout_run')],
             },
         ),
         migrations.CreateModel(

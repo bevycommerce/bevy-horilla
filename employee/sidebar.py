@@ -32,6 +32,11 @@ SUBMENUS = [
         ],
     },
     {
+        "menu": _("Archived Employees"),
+        "redirect": reverse_lazy("employee-archived"),
+        "accessibility": "employee.sidebar.archived_accessibility",
+    },
+    {
         "menu": _("Organization Chart"),
         "redirect": reverse_lazy("organisation-chart"),
     },
@@ -66,6 +71,10 @@ def document_accessibility(request, submenu, user_perms, *args, **kwargs):
     return request.user.has_perm(
         "horilla_documents.view_documentrequest"
     ) or is_reportingmanager(request.user)
+
+
+def archived_accessibility(request, submenu, user_perms, *args, **kwargs):
+    return request.user.has_perm("employee.delete_employee")
 
 
 def requests_accessibility(request, submenu, user_perms, *args, **kwargs):

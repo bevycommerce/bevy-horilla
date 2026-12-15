@@ -12,13 +12,14 @@ These tests pin the same protection on the delete path.
 """
 
 import json
+from datetime import date, timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from employee.models import Employee
+from employee.models import Employee, EmployeeArchive
 from horilla.testkit import make_company, make_employee, make_user
 from payroll.models.models import Contract
 
@@ -48,6 +49,20 @@ class LastSuperuserDeleteGuardTests(TestCase):
         Contract.objects.filter(employee_id=employee).update(contract_status="expired")
         return employee
 
+    def _archived_long_ago(self, *employees):
+        """Deleting needs 30 days in the archive (employee/archive.py)."""
+        for employee in employees:
+            employee.is_active = False
+            employee.save()
+        EmployeeArchive.objects.filter(employee__in=employees).update(
+            archived_on=date.today() - timedelta(days=31)
+        )
+        # Saving the employee lets payroll open a new active contract,
+        # which would block the delete for a reason unrelated to these tests.
+        Contract.objects.filter(employee_id__in=employees).update(
+            contract_status="expired"
+        )
+
     def _client_as(self, employee):
         client = Client()
         client.force_login(employee.employee_user_id)
@@ -74,6 +89,7 @@ class LastSuperuserDeleteGuardTests(TestCase):
     def test_can_delete_a_superuser_when_another_remains(self):
         admin_a = self._superuser_employee("admin-a")
         admin_b = self._superuser_employee("admin-b")
+        self._archived_long_ago(admin_b)
         client = self._client_as(admin_a)
 
         client.post(
@@ -93,6 +109,7 @@ class LastSuperuserDeleteGuardTests(TestCase):
             company=self.company, email="staffer@test.horilla", first_name="Staffer"
         )
         Contract.objects.filter(employee_id=staffer).update(contract_status="expired")
+        self._archived_long_ago(staffer)
         client = self._client_as(admin)
 
         client.post(
@@ -120,6 +137,8 @@ class LastSuperuserDeleteGuardTests(TestCase):
     def test_bulk_delete_allows_one_superuser_to_survive(self):
         admin_a = self._superuser_employee("bulk-admin-a")
         admin_b = self._superuser_employee("bulk-admin-b")
+        # Only archived employees can be deleted; admin_a stays active.
+        self._archived_long_ago(admin_b)
         # A separate, non-superuser requester with just the one permission --
         # deliberately not one of the two being deleted. Making the acting
         # user also a deletion target is an unrelated edge case (it collides
@@ -165,6 +184,7 @@ class LastSuperuserDeleteGuardTests(TestCase):
             company=self.company, email="self-staffer@test.horilla", first_name="S"
         )
         Contract.objects.filter(employee_id=staffer).update(contract_status="expired")
+        self._archived_long_ago(staffer, admin_b)
         client = self._client_as(admin_a)
 
         client.post(
@@ -221,6 +241,7 @@ class LastSuperuserDeleteGuardTests(TestCase):
                 company=self.company, email=f"many{i}@test.horilla", first_name=f"M{i}"
             )
             Contract.objects.filter(employee_id=e).update(contract_status="expired")
+            self._archived_long_ago(e)
             free.append(e.pk)
         blocked = make_employee(
             company=self.company, email="many-blocked@test.horilla", first_name="B"
@@ -246,6 +267,7 @@ class LastSuperuserDeleteGuardTests(TestCase):
             company=self.company, email="orphan@test.horilla", first_name="Orphan"
         )
         Contract.objects.filter(employee_id=orphan).update(contract_status="expired")
+        self._archived_long_ago(orphan)
         # .update() bypasses Employee.save(), which would otherwise
         # auto-create a fresh HorillaUser the moment the FK goes null.
         Employee.objects.filter(pk=orphan.pk).update(employee_user_id=None)

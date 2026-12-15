@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accessibility.methods import check_is_accessible
+from employee.archive import deletion_blocks
 from employee.filters import (
     DisciplinaryActionFilter,
     DocumentRequestFilter,
@@ -236,6 +237,11 @@ class EmployeeAPIView(APIView):
     def delete(self, request, pk):
         try:
             employee = Employee.objects.get(pk=pk)
+            blocks = deletion_blocks(employee)
+            if blocks:
+                return Response(
+                    {"error": " ".join(blocks)}, status=status.HTTP_400_BAD_REQUEST
+                )
             employee.delete()
         except Employee.DoesNotExist:
             return Response(

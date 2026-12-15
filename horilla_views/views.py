@@ -386,6 +386,19 @@ class DynamiListView(HorillaListView):
         return filter(_search_filter, self.instances)
 
 
+def _employee_delete_blocks(obj):
+    """
+    Company rule for employees (employee/archive.py): deleted only after 30
+    days in the archive, with every device returned. Checked before anything
+    is collected, because this view deletes related records one by one.
+    """
+    if obj._meta.label != "employee.Employee":
+        return []
+    from employee.archive import deletion_blocks
+
+    return deletion_blocks(obj)
+
+
 @method_decorator(login_required, name="dispatch")
 @method_decorator(hx_request_required, name="dispatch")
 class HorillaDeleteConfirmationView(View):
@@ -418,6 +431,13 @@ class HorillaDeleteConfirmationView(View):
         if not delete_object:
             messages.error(self.request, _("Record not found."))
             return HorillaFormView.HttpResponse()
+        blocks = _employee_delete_blocks(delete_object)
+        if blocks:
+            return render(
+                self.request,
+                "employee/archive/delete_blocked.html",
+                {"employee": delete_object, "blocks": blocks},
+            )
         objs = [delete_object]
         using = router.db_for_write(delete_object._meta.model)
         collector = NestedObjects(using=using, origin=objs)
@@ -659,6 +679,10 @@ class HorillaDeleteConfirmationView(View):
             return render(self.request, "no_perm.html")
         model = apps.get_model(app, MODEL_NAME)
         delete_object = model.objects.get(pk=pk)
+        blocks = _employee_delete_blocks(delete_object)
+        if blocks:
+            messages.error(self.request, " ".join(blocks))
+            return HorillaFormView.HttpResponse()
         objs = [delete_object]
         using = router.db_for_write(delete_object._meta.model)
         collector = NestedObjects(using=using, origin=objs)

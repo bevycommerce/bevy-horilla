@@ -73,6 +73,7 @@ from base.models import (
     WorkTypeRequest,
 )
 from base.views import generate_error_report
+from employee.archive import deletion_blocks
 from employee.cbv.document_request import htmx_refresh_document_request_container
 from employee.filters import DocumentRequestFilter, EmployeeFilter, EmployeeReGroup
 from employee.forms import (
@@ -2293,9 +2294,16 @@ def employee_delete(request, obj_id):
         view = request.POST.get("view")
         employee = Employee.objects.get(id=obj_id)
         user = employee.employee_user_id
+        blocks = deletion_blocks(employee)
+        if blocks:
+            messages.error(request, " ".join(blocks))
+            return HorillaRedirect(request, fallback_url=f"/view={view}")
+        # An archived superuser already has no login, so deleting one
+        # never removes the last working admin.
         if (
             user is not None
             and user.is_superuser
+            and employee.is_active
             and Employee.objects.filter(
                 is_active=True, employee_user_id__is_superuser=True
             ).count()
@@ -2304,11 +2312,9 @@ def employee_delete(request, obj_id):
             messages.error(request, _("You can't delete the last superuser."))
             return HorillaRedirect(request, fallback_url=f"/view={view}")
         if apps.is_installed("payroll"):
-            if employee.contract_set.all().exists():
-                contracts = employee.contract_set.all()
-                for contract in contracts:
-                    if contract.contract_status != "active":
-                        contract.delete()
+            # filter, not all(): all() hides an archived employee's contracts,
+            # which then blocked deleting any archived employee.
+            employee.contract_set.exclude(contract_status="active").delete()
         try:
             user.delete()
         except AttributeError:
@@ -2400,8 +2406,13 @@ def employee_bulk_delete(request):
     failed = len(selected) - len(employees)
     for employee in employees:
         user = employee.employee_user_id
-        is_superuser = user is not None and user.is_superuser
-        if employee.pk in blocked_ids or (is_superuser and active_superuser_count <= 1):
+        # Only active superusers count towards keeping the last admin.
+        is_superuser = user is not None and user.is_superuser and employee.is_active
+        if (
+            employee.pk in blocked_ids
+            or (is_superuser and active_superuser_count <= 1)
+            or deletion_blocks(employee)
+        ):
             failed += 1
             continue
         if is_superuser:

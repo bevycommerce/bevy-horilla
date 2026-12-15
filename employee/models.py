@@ -1541,6 +1541,72 @@ class EmployeeGeneralSetting(HorillaModel):
     objects = HorillaCompanyManager("company_id")
 
 
+class EmployeeArchive(models.Model):
+    """
+    When an employee was archived. Deleting an archived employee is allowed
+    only RETENTION_DAYS after this date (see employee/archive.py). Restoring
+    the employee removes the row, so a later archive starts the count again.
+    """
+
+    employee = models.OneToOneField(
+        Employee,
+        on_delete=models.CASCADE,
+        related_name="archive_record",
+        verbose_name=_("Employee"),
+    )
+    archived_on = models.DateField(default=date.today, verbose_name=_("Archived on"))
+
+    class Meta:
+        verbose_name = _("Employee Archive")
+        verbose_name_plural = _("Employee Archives")
+
+    def __str__(self):
+        return f"{self.employee} ({self.archived_on})"
+
+
+class EmployeeDeletionLog(models.Model):
+    """
+    Who deleted an archived employee, when and why. Kept after the employee
+    is gone, so it holds copies of the name and ids, not links.
+    """
+
+    employee_name = models.CharField(max_length=300, verbose_name=_("Employee"))
+    badge_id = models.CharField(max_length=50, blank=True, verbose_name=_("Badge ID"))
+    email = models.CharField(max_length=254, blank=True, verbose_name=_("Email"))
+    archived_on = models.DateField(null=True, blank=True, verbose_name=_("Archived on"))
+    reason = models.TextField(verbose_name=_("Reason"))
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        verbose_name=_("Deleted by"),
+    )
+    deleted_at = models.DateTimeField(auto_now_add=True, verbose_name=_("Deleted at"))
+
+    class Meta:
+        ordering = ["-deleted_at"]
+        verbose_name = _("Employee Deletion Log")
+        verbose_name_plural = _("Employee Deletion Logs")
+
+    def __str__(self):
+        return self.employee_name
+
+
+@receiver(post_save, sender=Employee)
+def employee_archive_date(sender, instance, raw=False, **kwargs):
+    """
+    Note the day an employee is archived, whichever page archived them, and
+    forget it when they are restored.
+    """
+    if raw:
+        return
+    if instance.is_active:
+        EmployeeArchive.objects.filter(employee=instance).delete()
+    else:
+        EmployeeArchive.objects.get_or_create(employee=instance)
+
+
 class ProfileEditFeature(HorillaModel):
     """
     ProfileEditFeature

@@ -427,8 +427,13 @@ def _employee_delete_blocks(collector, lock=False):
 
 
 def _employee_delete_snapshot(collector):
-    """Name, ids and archive date of each employee this delete may remove."""
-    if not apps.is_installed("employee"):
+    """
+    Name, ids and archive date of each employee this delete may remove: the
+    same set the block check uses, so an employee deleted as a protected
+    record (a reporting manager link) is logged too.
+    """
+    pks = _collected_employee_pks(collector)
+    if not pks:
         return []
     from employee.archive import archived_on
     from employee.models import Employee
@@ -441,7 +446,7 @@ def _employee_delete_snapshot(collector):
             "email": e.email or "",
             "archived_on": archived_on(e),
         }
-        for e in collector.data.get(Employee, ())
+        for e in Employee.objects.entire().filter(pk__in=pks)
     ]
 
 

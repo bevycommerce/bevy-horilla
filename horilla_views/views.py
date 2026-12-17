@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import importlib
 import json
@@ -17,7 +18,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.staticfiles import finders
 from django.core.cache import cache as CACHE
 from django.core.exceptions import FieldDoesNotExist
-from django.db import connection, router
+from django.db import connection, router, transaction
 from django.db.models.fields.related import ForeignKey, OneToOneField
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
@@ -386,24 +387,40 @@ class DynamiListView(HorillaListView):
         return filter(_search_filter, self.instances)
 
 
-def _employee_delete_blocks(collector):
+def _collected_employee_pks(collector):
+    """Ids of the employees this delete would remove, cascades included."""
+    if not apps.is_installed("employee"):
+        return []
+    from employee.models import Employee
+
+    employees = list(collector.data.get(Employee, ())) + [
+        obj for obj in collector.protected if isinstance(obj, Employee)
+    ]
+    return sorted({e.pk for e in employees})
+
+
+def _employee_delete_blocks(collector, lock=False):
     """
     Company rule for employees (employee/archive.py): deleted only after 30
     days in the archive, with every device returned. Checked on every
     employee this delete would remove, including through a cascade (deleting
     a login deletes its employee), before anything is deleted, because this
     view deletes related records one by one.
+
+    With lock=True (inside a transaction) the employees are locked and read
+    again, so a restore cannot land between this check and the delete.
     """
-    if not apps.is_installed("employee"):
+    pks = _collected_employee_pks(collector)
+    if not pks:
         return []
     from employee.archive import deletion_blocks
     from employee.models import Employee
 
-    employees = list(collector.data.get(Employee, ())) + [
-        obj for obj in collector.protected if isinstance(obj, Employee)
-    ]
+    employees = Employee.objects.entire().filter(pk__in=pks)
+    if lock:
+        employees = employees.select_for_update(of=("self",))
     reasons = []
-    for employee in {e.pk: e for e in employees}.values():
+    for employee in employees.order_by("pk"):
         for reason in deletion_blocks(employee):
             reasons.append(f"{employee.get_full_name()}: {reason}")
     return reasons
@@ -739,31 +756,30 @@ class HorillaDeleteConfirmationView(View):
         using = router.db_for_write(delete_object._meta.model)
         collector = NestedObjects(using=using, origin=objs)
         collector.collect(objs)
-        blocks = _employee_delete_blocks(collector)
-        if blocks:
-            messages.error(self.request, " ".join(blocks))
-            return HorillaFormView.HttpResponse()
 
         def delete_callback(instance, protected=False):
             try:
                 if self.request.user.has_perm(
                     f"{instance._meta.app_label}.delete_{instance._meta.model.__name__.lower()}"
                 ):
-                    pre_generic_delete.send(
-                        sender=instance._meta.model,
-                        instance=instance,
-                        args=args,
-                        view_instance=self,
-                        kwargs=kwargs,
-                    )
-                    instance.delete()
-                    post_generic_delete.send(
-                        sender=instance._meta.model,
-                        instance=instance,
-                        args=args,
-                        view_instance=self,
-                        kwargs=kwargs,
-                    )
+                    # A savepoint, so one failed delete does not break the
+                    # transaction the employee check below holds open.
+                    with transaction.atomic():
+                        pre_generic_delete.send(
+                            sender=instance._meta.model,
+                            instance=instance,
+                            args=args,
+                            view_instance=self,
+                            kwargs=kwargs,
+                        )
+                        instance.delete()
+                        post_generic_delete.send(
+                            sender=instance._meta.model,
+                            instance=instance,
+                            args=args,
+                            view_instance=self,
+                            kwargs=kwargs,
+                        )
                     messages.success(
                         self.request, _("Deleted %(instance)s") % {"instance": instance}
                     )
@@ -779,13 +795,22 @@ class HorillaDeleteConfirmationView(View):
                     _("Cannot delete : %(instance)s") % {"instance": instance},
                 )
 
-        snapshot = _employee_delete_snapshot(collector)
-        # deleting protected objects
-        for obj in collector.protected:
-            delete_callback(obj, protected=True)
-        # deleting related objects
-        collector.nested(delete_callback)
-        _log_employee_deletes(snapshot, self.request.user)
+        # When employees are involved, check them under lock and keep the
+        # lock until the deletes are done.
+        with transaction.atomic() if _collected_employee_pks(
+            collector
+        ) else contextlib.nullcontext():
+            blocks = _employee_delete_blocks(collector, lock=True)
+            if blocks:
+                messages.error(self.request, " ".join(blocks))
+                return HorillaFormView.HttpResponse()
+            snapshot = _employee_delete_snapshot(collector)
+            # deleting protected objects
+            for obj in collector.protected:
+                delete_callback(obj, protected=True)
+            # deleting related objects
+            collector.nested(delete_callback)
+            _log_employee_deletes(snapshot, self.request.user)
         reload_target = self.request.GET.get("reload_target")
         redirect_url = self.request.GET.get("redirect_url")
         script = ""

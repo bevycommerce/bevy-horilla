@@ -20,7 +20,7 @@ from employee.archive import (
     deletion_blocks,
     outstanding_devices,
 )
-from employee.models import Employee, EmployeeArchive, EmployeeDeletionLog
+from employee.models import Employee, EmployeeArchive
 from horilla.decorators import login_required, permission_required
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,9 @@ logger = logging.getLogger(__name__)
 
 def _is_last_superuser(employee):
     user = employee.employee_user_id
-    if user is None or not user.is_superuser:
+    # An archived superuser has no login, so deleting one never removes
+    # the last working admin.
+    if user is None or not user.is_superuser or not employee.is_active:
         return False
     return (
         Employee.objects.entire()
@@ -91,8 +93,21 @@ def archive_review(request, employee_id):
     if request.method == "POST":
         action = request.POST.get("action")
         if action == "restore":
-            employee.is_active = True
-            employee.save()
+            # Same row lock as the delete, so the two cannot overlap.
+            with transaction.atomic():
+                employee = (
+                    Employee.objects.select_for_update(of=("self",))
+                    .filter(pk=employee.pk, is_active=False)
+                    .first()
+                )
+                if employee is not None:
+                    employee.is_active = True
+                    employee.save()
+            if employee is None:
+                messages.error(
+                    request, _("This employee was already restored or deleted.")
+                )
+                return redirect("employee-archived")
             employee.sync_login_access()
             messages.success(request, _("Employee restored."))
             return redirect("employee-view-individual", obj_id=employee.pk)
@@ -115,18 +130,13 @@ def archive_review(request, employee_id):
             if not blocks and not errors:
                 from employee.views import _delete_employees
 
-                log = EmployeeDeletionLog(
-                    employee_name=employee.get_full_name(),
-                    badge_id=employee.badge_id or "",
-                    email=employee.email or "",
-                    archived_on=archived_on(employee),
-                    reason=values["reason"],
-                    deleted_by=request.user,
-                )
+                name = employee.get_full_name()
+                deleted = 0
                 try:
-                    with transaction.atomic():
-                        _delete_employees([employee])
-                        log.save()
+                    # Locks the row, checks the rule again, logs, deletes.
+                    deleted = _delete_employees(
+                        [employee], request.user, values["reason"]
+                    )
                 except ProtectedError as error:
                     names = sorted(
                         {
@@ -138,9 +148,14 @@ def archive_review(request, employee_id):
                         "Other records still use this employee: %(names)s."
                     ) % {"names": ", ".join(names)}
                 else:
+                    if not deleted:
+                        messages.error(
+                            request, _("This employee changed. Check the page again.")
+                        )
+                        return redirect("employee-archived")
                     logger.info(
                         "Archived employee %s deleted by user %s",
-                        log.employee_name,
+                        name,
                         request.user.pk,
                     )
                     messages.success(request, _("Employee deleted."))

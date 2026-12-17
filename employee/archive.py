@@ -38,6 +38,23 @@ def outstanding_devices(employee):
     )
 
 
+def log_deletion(employee, user, reason):
+    """
+    Record who deleted the employee and why. Call it before the delete, in
+    the same transaction: the archive date goes with the employee.
+    """
+    from employee.models import EmployeeDeletionLog
+
+    return EmployeeDeletionLog.objects.create(
+        employee_name=employee.get_full_name(),
+        badge_id=employee.badge_id or "",
+        email=employee.email or "",
+        archived_on=archived_on(employee),
+        reason=reason,
+        deleted_by=user if user is not None and user.is_authenticated else None,
+    )
+
+
 def deletion_blocks(employee, today=None):
     """
     Reasons the employee cannot be deleted yet, as short sentences.

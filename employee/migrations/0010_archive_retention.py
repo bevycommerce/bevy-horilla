@@ -82,7 +82,7 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "employee_name",
-                    models.CharField(max_length=300, verbose_name="Employee"),
+                    models.CharField(max_length=401, verbose_name="Employee"),
                 ),
                 (
                     "badge_id",

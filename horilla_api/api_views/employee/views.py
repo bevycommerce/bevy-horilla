@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import ProtectedError, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -12,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accessibility.methods import check_is_accessible
-from employee.archive import deletion_blocks
+from employee.archive import deletion_blocks, log_deletion
 from employee.filters import (
     DisciplinaryActionFilter,
     DocumentRequestFilter,
@@ -236,13 +237,17 @@ class EmployeeAPIView(APIView):
     @method_decorator(permission_required("employee.delete_employee"))
     def delete(self, request, pk):
         try:
-            employee = Employee.objects.get(pk=pk)
-            blocks = deletion_blocks(employee)
-            if blocks:
-                return Response(
-                    {"error": " ".join(blocks)}, status=status.HTTP_400_BAD_REQUEST
-                )
-            employee.delete()
+            with transaction.atomic():
+                # Locked and checked in one step, so a restore cannot slip in.
+                employee = Employee.objects.select_for_update(of=("self",)).get(pk=pk)
+                blocks = deletion_blocks(employee)
+                if blocks:
+                    return Response(
+                        {"error": " ".join(blocks)},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                log_deletion(employee, request.user, API_DELETE_REASON)
+                employee.delete()
         except Employee.DoesNotExist:
             return Response(
                 {"error": _("Employee does not exist")},
@@ -251,6 +256,9 @@ class EmployeeAPIView(APIView):
         except ProtectedError as e:
             return Response({"error": str(e)}, status=status.HTTP_204_NO_CONTENT)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+API_DELETE_REASON = "Deleted through the employee API (no reason asked)."
 
 
 def directory_is_accessible(request):

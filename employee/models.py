@@ -1570,7 +1570,8 @@ class EmployeeDeletionLog(models.Model):
     is gone, so it holds copies of the name and ids, not links.
     """
 
-    employee_name = models.CharField(max_length=300, verbose_name=_("Employee"))
+    # First and last name are 200 characters each, plus the space.
+    employee_name = models.CharField(max_length=401, verbose_name=_("Employee"))
     badge_id = models.CharField(max_length=50, blank=True, verbose_name=_("Badge ID"))
     email = models.CharField(max_length=254, blank=True, verbose_name=_("Email"))
     archived_on = models.DateField(null=True, blank=True, verbose_name=_("Archived on"))

@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import importlib
 import json
@@ -17,7 +18,7 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.staticfiles import finders
 from django.core.cache import cache as CACHE
 from django.core.exceptions import FieldDoesNotExist
-from django.db import connection, router
+from django.db import connection, router, transaction
 from django.db.models.fields.related import ForeignKey, OneToOneField
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
 from django.shortcuts import render
@@ -386,6 +387,96 @@ class DynamiListView(HorillaListView):
         return filter(_search_filter, self.instances)
 
 
+def _collected_employee_pks(collector):
+    """Ids of the employees this delete would remove, cascades included."""
+    if not apps.is_installed("employee"):
+        return []
+    from employee.models import Employee
+
+    employees = list(collector.data.get(Employee, ())) + [
+        obj for obj in collector.protected if isinstance(obj, Employee)
+    ]
+    return sorted({e.pk for e in employees})
+
+
+def _employee_delete_blocks(collector, lock=False):
+    """
+    Company rule for employees (employee/archive.py): deleted only after 30
+    days in the archive, with every device returned. Checked on every
+    employee this delete would remove, including through a cascade (deleting
+    a login deletes its employee), before anything is deleted, because this
+    view deletes related records one by one.
+
+    With lock=True (inside a transaction) the employees are locked and read
+    again, so a restore cannot land between this check and the delete.
+    """
+    pks = _collected_employee_pks(collector)
+    if not pks:
+        return []
+    from employee.archive import deletion_blocks
+    from employee.models import Employee
+
+    employees = Employee.objects.entire().filter(pk__in=pks)
+    if lock:
+        employees = employees.select_for_update(of=("self",))
+    reasons = []
+    for employee in employees.order_by("pk"):
+        for reason in deletion_blocks(employee):
+            reasons.append(f"{employee.get_full_name()}: {reason}")
+    return reasons
+
+
+def _employee_delete_snapshot(collector):
+    """
+    Name, ids and archive date of each employee this delete may remove: the
+    same set the block check uses, so an employee deleted as a protected
+    record (a reporting manager link) is logged too.
+    """
+    pks = _collected_employee_pks(collector)
+    if not pks:
+        return []
+    from employee.archive import archived_on
+    from employee.models import Employee
+
+    return [
+        {
+            "pk": e.pk,
+            "employee_name": e.get_full_name(),
+            "badge_id": e.badge_id or "",
+            "email": e.email or "",
+            "archived_on": archived_on(e),
+        }
+        for e in Employee.objects.entire().filter(pk__in=pks)
+    ]
+
+
+def _log_employee_deletes(snapshot, user):
+    """Log the employees from the snapshot that are gone after the delete."""
+    if not snapshot:
+        return
+    from employee.models import Employee, EmployeeDeletionLog
+
+    still_there = set(
+        Employee.objects.entire()
+        .filter(pk__in=[row["pk"] for row in snapshot])
+        .values_list("pk", flat=True)
+    )
+    EmployeeDeletionLog.objects.bulk_create(
+        [
+            EmployeeDeletionLog(
+                employee_name=row["employee_name"],
+                badge_id=row["badge_id"],
+                email=row["email"],
+                archived_on=row["archived_on"],
+                reason="Deleted with the generic delete box (no reason asked).",
+                deleted_by=user,
+            )
+            for row in snapshot
+            if row["pk"] not in still_there
+        ]
+    )
+
+
 @method_decorator(login_required, name="dispatch")
 @method_decorator(hx_request_required, name="dispatch")
 class HorillaDeleteConfirmationView(View):
@@ -422,6 +513,13 @@ class HorillaDeleteConfirmationView(View):
         using = router.db_for_write(delete_object._meta.model)
         collector = NestedObjects(using=using, origin=objs)
         collector.collect(objs)
+        blocks = _employee_delete_blocks(collector)
+        if blocks:
+            return render(
+                self.request,
+                "employee/archive/delete_blocked.html",
+                {"record": delete_object, "blocks": blocks},
+            )
         MODEL_MAP = {}
         PROTECTED_MODEL_MAP = {}
         DYNAMIC_PATH_MAP = {}
@@ -669,21 +767,24 @@ class HorillaDeleteConfirmationView(View):
                 if self.request.user.has_perm(
                     f"{instance._meta.app_label}.delete_{instance._meta.model.__name__.lower()}"
                 ):
-                    pre_generic_delete.send(
-                        sender=instance._meta.model,
-                        instance=instance,
-                        args=args,
-                        view_instance=self,
-                        kwargs=kwargs,
-                    )
-                    instance.delete()
-                    post_generic_delete.send(
-                        sender=instance._meta.model,
-                        instance=instance,
-                        args=args,
-                        view_instance=self,
-                        kwargs=kwargs,
-                    )
+                    # A savepoint, so one failed delete does not break the
+                    # transaction the employee check below holds open.
+                    with transaction.atomic():
+                        pre_generic_delete.send(
+                            sender=instance._meta.model,
+                            instance=instance,
+                            args=args,
+                            view_instance=self,
+                            kwargs=kwargs,
+                        )
+                        instance.delete()
+                        post_generic_delete.send(
+                            sender=instance._meta.model,
+                            instance=instance,
+                            args=args,
+                            view_instance=self,
+                            kwargs=kwargs,
+                        )
                     messages.success(
                         self.request, _("Deleted %(instance)s") % {"instance": instance}
                     )
@@ -699,11 +800,22 @@ class HorillaDeleteConfirmationView(View):
                     _("Cannot delete : %(instance)s") % {"instance": instance},
                 )
 
-        # deleting protected objects
-        for obj in collector.protected:
-            delete_callback(obj, protected=True)
-        # deleting related objects
-        collector.nested(delete_callback)
+        # When employees are involved, check them under lock and keep the
+        # lock until the deletes are done.
+        with transaction.atomic() if _collected_employee_pks(
+            collector
+        ) else contextlib.nullcontext():
+            blocks = _employee_delete_blocks(collector, lock=True)
+            if blocks:
+                messages.error(self.request, " ".join(blocks))
+                return HorillaFormView.HttpResponse()
+            snapshot = _employee_delete_snapshot(collector)
+            # deleting protected objects
+            for obj in collector.protected:
+                delete_callback(obj, protected=True)
+            # deleting related objects
+            collector.nested(delete_callback)
+            _log_employee_deletes(snapshot, self.request.user)
         reload_target = self.request.GET.get("reload_target")
         redirect_url = self.request.GET.get("redirect_url")
         script = ""

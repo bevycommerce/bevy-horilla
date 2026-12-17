@@ -73,6 +73,7 @@ from base.models import (
     WorkTypeRequest,
 )
 from base.views import generate_error_report
+from employee.archive import deletion_blocks, log_deletion
 from employee.cbv.document_request import htmx_refresh_document_request_container
 from employee.filters import DocumentRequestFilter, EmployeeFilter, EmployeeReGroup
 from employee.forms import (
@@ -2293,9 +2294,16 @@ def employee_delete(request, obj_id):
         view = request.POST.get("view")
         employee = Employee.objects.get(id=obj_id)
         user = employee.employee_user_id
+        blocks = deletion_blocks(employee)
+        if blocks:
+            messages.error(request, " ".join(blocks))
+            return HorillaRedirect(request, fallback_url=f"/view={view}")
+        # An archived superuser already has no login, so deleting one
+        # never removes the last working admin.
         if (
             user is not None
             and user.is_superuser
+            and employee.is_active
             and Employee.objects.filter(
                 is_active=True, employee_user_id__is_superuser=True
             ).count()
@@ -2303,17 +2311,12 @@ def employee_delete(request, obj_id):
         ):
             messages.error(request, _("You can't delete the last superuser."))
             return HorillaRedirect(request, fallback_url=f"/view={view}")
-        if apps.is_installed("payroll"):
-            if employee.contract_set.all().exists():
-                contracts = employee.contract_set.all()
-                for contract in contracts:
-                    if contract.contract_status != "active":
-                        contract.delete()
-        try:
-            user.delete()
-        except AttributeError:
-            employee.delete()
-        messages.success(request, _("Employee deleted"))
+        # Locks the row, checks the rule again, removes non-active
+        # contracts, deletes the login (or the employee) and logs it.
+        if _delete_employees([employee], request.user, SINGLE_DELETE_REASON):
+            messages.success(request, _("Employee deleted"))
+        else:
+            messages.error(request, _("This employee changed. Reload and try again."))
 
     except Employee.DoesNotExist:
         messages.error(request, _("Employee not found."))
@@ -2327,6 +2330,11 @@ def employee_delete(request, obj_id):
         request.session["error_message"] = error_message
         return redirect(reverse("employee-view") + "?error_message=true")
     return HorillaRedirect(request, fallback_url=f"/view={view}")
+
+
+# Logged as the reason where the page asks for none.
+SINGLE_DELETE_REASON = "Deleted with the employee delete button (no reason asked)."
+BULK_DELETE_REASON = "Deleted with bulk delete (no reason asked)."
 
 
 def _employees_blocking_delete(employee_ids):
@@ -2352,11 +2360,28 @@ def _employees_blocking_delete(employee_ids):
     return blocked
 
 
-def _delete_employees(employees):
-    """Delete the employees (and their logins); return how many went."""
-    users = [e.employee_user_id_id for e in employees if e.employee_user_id_id]
-    no_user = [e.pk for e in employees if not e.employee_user_id_id]
+def _delete_employees(employees, user=None, reason=""):
+    """
+    Delete the employees (and their logins); return how many went.
+
+    The rows are locked and the archive rule checked again first, so a
+    restore that lands after the caller's check cannot be deleted. Each
+    deletion is logged with the user and reason.
+    """
     with transaction.atomic():
+        employees = [
+            employee
+            for employee in Employee.objects.select_for_update(of=("self",))
+            .filter(pk__in=[e.pk for e in employees], is_active=False)
+            .order_by("pk")
+            if not deletion_blocks(employee)
+        ]
+        if not employees:
+            return 0
+        users = [e.employee_user_id_id for e in employees if e.employee_user_id_id]
+        no_user = [e.pk for e in employees if not e.employee_user_id_id]
+        for employee in employees:
+            log_deletion(employee, user, reason)
         if apps.is_installed("payroll"):
             from payroll.models.models import Contract
 
@@ -2400,8 +2425,13 @@ def employee_bulk_delete(request):
     failed = len(selected) - len(employees)
     for employee in employees:
         user = employee.employee_user_id
-        is_superuser = user is not None and user.is_superuser
-        if employee.pk in blocked_ids or (is_superuser and active_superuser_count <= 1):
+        # Only active superusers count towards keeping the last admin.
+        is_superuser = user is not None and user.is_superuser and employee.is_active
+        if (
+            employee.pk in blocked_ids
+            or (is_superuser and active_superuser_count <= 1)
+            or deletion_blocks(employee)
+        ):
             failed += 1
             continue
         if is_superuser:
@@ -2411,15 +2441,19 @@ def employee_bulk_delete(request):
     deleted = 0
     if to_delete:
         try:
-            deleted = _delete_employees(to_delete)
+            deleted = _delete_employees(to_delete, request.user, BULK_DELETE_REASON)
         except ProtectedError:
             # Something not caught by the pre-check (a protect a level down):
             # one at a time, so only the ones that really are blocked fail.
             for employee in to_delete:
                 try:
-                    deleted += _delete_employees([employee])
+                    deleted += _delete_employees(
+                        [employee], request.user, BULK_DELETE_REASON
+                    )
                 except ProtectedError:
-                    failed += 1
+                    pass
+        # Rechecked under lock: any that stopped qualifying count as failed.
+        failed += len(to_delete) - deleted
     return JsonResponse({"message": "Success", "deleted": deleted, "failed": failed})
 
 

@@ -1,0 +1,59 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "employee/archive/_styles.html" %}
+    <div class="oh-wrapper">
+        <div class="bv">
+            <div class="bv-head">
+                <div>
+                    <div class="bv-eyebrow">{% trans "People operations" %}</div>
+                    <h1 class="bv-title">{% trans "Archived employees" %}</h1>
+                    <div class="bv-sub">{% blocktrans %}Retained history. An employee can be deleted only after {{ retention_days }} days in the archive, with every device returned.{% endblocktrans %}</div>
+                </div>
+                <a class="bv-btn" href="{% url 'employee-view' %}">{% trans "Return to directory" %}</a>
+            </div>
+
+            <div class="bv-card">
+                <div class="bv-card-head">
+                    <h2 class="bv-card-title">{% trans "Archive" %} <span class="bv-sub">({{ rows|length }})</span></h2>
+                    <form method="get" hx-boost="false">
+                        <label class="sr-only" for="bv-q">{% trans "Search" %}</label>
+                        <input class="bv-search" id="bv-q" type="search" name="q" value="{{ query }}" placeholder="{% trans 'Search name, email or badge' %}">
+                    </form>
+                </div>
+                <div class="bv-table-wrap">
+                    <table class="bv-table" aria-label="{% trans 'Archived employees' %}">
+                        <thead>
+                            <tr>
+                                <th>{% trans "Employee" %}</th>
+                                <th>{% trans "Archived" %}</th>
+                                <th>{% trans "Retention" %}</th>
+                                <th>{% trans "Status" %}</th>
+                                <th><span class="sr-only">{% trans "Action" %}</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                                <tr>
+                                    <td>
+                                        <div class="bv-strong">{{ row.employee.get_full_name }}</div>
+                                        <div class="bv-small">{{ row.employee.badge_id|default:"" }}{% if row.employee.badge_id and row.employee.email %} · {% endif %}{{ row.employee.email|default:"" }}</div>
+                                    </td>
+                                    <td data-label="{% trans 'Archived' %}"><span class="bv-mono">{{ row.archived_on|date:"d M Y" }}</span></td>
+                                    <td data-label="{% trans 'Retention' %}"><span class="bv-mono">{% blocktrans count counter=row.days %}{{ counter }} day{% plural %}{{ counter }} days{% endblocktrans %}</span></td>
+                                    <td>
+                                        {% if row.can_delete %}<span class="bv-pill bv-pill--ready">{% trans "Eligible for manual review" %}</span>
+                                        {% else %}<span class="bv-pill bv-pill--blocked">{% trans "Delete blocked" %}</span>{% endif %}
+                                    </td>
+                                    <td style="text-align: right"><a class="bv-btn bv-btn--sm" href="{% url 'employee-archive-review' row.employee.pk %}">{% trans "Review retention" %}</a></td>
+                                </tr>
+                            {% empty %}
+                                <tr><td colspan="5" class="bv-empty">{% if query %}{% trans "No archived employee matches this search." %}{% else %}{% trans "No archived employees." %}{% endif %}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endblock %}

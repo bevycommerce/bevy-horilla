@@ -1,0 +1,18 @@
+{% load i18n %}
+<div class="oh-modal__dialog-header">
+    <span class="text-md font-semibold" id="deleteConfirmationLabel">{% trans "Deletion blocked" %}</span>
+    <button class="oh-modal__close--custom" onclick="$(this).closest('.oh-modal--show').removeClass('oh-modal--show')" aria-label="{% trans 'Close' %}">
+        <ion-icon name="close-outline" role="img" class="md hydrated" aria-label="{% trans 'close outline' %}"></ion-icon>
+    </button>
+</div>
+<div class="oh-modal__dialog-body">
+    <p style="margin: 0 0 10px">{% trans "This cannot be deleted yet:" %}</p>
+    <ul style="margin: 0 0 14px; padding-left: 18px">
+        {% for reason in blocks %}<li>{{ reason }}</li>{% endfor %}
+    </ul>
+    <p style="margin: 0 0 16px; color: #66776e; font-size: 13px">{% trans "Employees are archived first and deleted by hand only after the retention period, once every device is returned. Nothing is deleted automatically." %}</p>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap">
+        <a class="oh-btn oh-btn--secondary" href="{% url 'employee-archived' %}">{% trans "Archived employees" %}</a>
+        <button class="oh-btn oh-btn--light" onclick="$(this).closest('.oh-modal--show').removeClass('oh-modal--show')">{% trans "Keep" %}</button>
+    </div>
+</div>

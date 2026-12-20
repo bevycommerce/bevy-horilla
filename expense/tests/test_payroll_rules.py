@@ -4,8 +4,10 @@ identity checks, the claim-by-claim Google Sheet sync (against a fake Sheet),
 a three-period replay, and the possible-duplicate hint.
 """
 
+from copy import deepcopy
 from datetime import timedelta
 from unittest import mock
+from urllib.parse import unquote
 
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
@@ -20,45 +22,70 @@ from horilla.testkit import make_company, make_employee, make_user
 class FakeSheet(sheets.SheetClient):
     """Keeps the cells as the Google Sheet would, behind the same requests."""
 
-    def __init__(self, rows=1000):
+    def __init__(self):
         self.fail = False
-        self.grid = {}  # (row, column) -> value
-        self.row_count = rows
-        self.exists = False
+        self.tabs = {}  # title -> {(row, column): value}
+        self.row_count = {}
+
+    @property
+    def grid(self):
+        return self.tabs[sheets.TAB]
+
+    def _props(self, title):
+        return {
+            "sheetId": list(self.tabs).index(title),
+            "title": title,
+            "gridProperties": {"rowCount": self.row_count[title]},
+        }
 
     def _call(self, method, path, json=None, **kwargs):
         if self.fail:
             raise sheets.SheetSyncError("Google refused access.")
-        props = {
-            "sheetId": 7,
-            "title": sheets.TAB,
-            "gridProperties": {"rowCount": self.row_count},
-        }
         if path.startswith("?fields"):
-            return {"sheets": [{"properties": props}] if self.exists else []}
+            return {"sheets": [{"properties": self._props(t)} for t in self.tabs]}
         if path.startswith("/values/"):
-            last = max((r for r, c in self.grid if c == 0), default=-1)
+            title, cells = unquote(path[len("/values/") :]).split("!")
+            grid = self.tabs[title.strip("'")]
+            first = 0 if cells == "A:A" else sheets.SUMMARY_FIRST_ROW - 1
+            width = 1 if cells == "A:A" else 3
+            last = max((r for r, c in grid if c == 0), default=-1)
             return {
                 "values": [
-                    [self.grid[r, 0]] if (r, 0) in self.grid else []
-                    for r in range(last + 1)
+                    [grid[r, c] for c in range(width) if (r, c) in grid]
+                    for r in range(first, last + 1)
                 ]
             }
         for request in json["requests"]:
             if "addSheet" in request:
-                self.exists = True
-                return {"replies": [{"addSheet": {"properties": props}}]}
+                title = request["addSheet"]["properties"]["title"]
+                self.tabs[title], self.row_count[title] = {}, 1000
+                return {"replies": [{"addSheet": {"properties": self._props(title)}}]}
             if "appendDimension" in request:
-                self.row_count += request["appendDimension"]["length"]
+                title = list(self.tabs)[request["appendDimension"]["sheetId"]]
+                self.row_count[title] += request["appendDimension"]["length"]
                 continue
             cells = request["updateCells"]
-            row = cells["start"]["rowIndex"]
-            assert row < self.row_count, "Google refuses rows outside the grid"
-            for column, cell in enumerate(cells["rows"][0]["values"]):
-                self.grid.pop((row, column), None)
-                for value in cell.get("userEnteredValue", {}).values():
-                    self.grid[row, column] = value
+            title = list(self.tabs)[cells.get("start", cells.get("range"))["sheetId"]]
+            if "range" in cells:
+                self.tabs[title].clear()
+                continue
+            for offset, line in enumerate(cells["rows"]):
+                row = cells["start"]["rowIndex"] + offset
+                assert row < self.row_count[title], "Google refuses rows outside"
+                for column, cell in enumerate(line["values"]):
+                    self.tabs[title].pop((row, column), None)
+                    for value in cell.get("userEnteredValue", {}).values():
+                        self.tabs[title][row, column] = value
         return {}
+
+    def summary(self):
+        """Email -> (Expense CAD cell, Check cell) of the summary tab."""
+        grid = self.tabs[sheets.SUMMARY_TAB]
+        return {
+            value: (grid.get((r, 1)), grid.get((r, 2)))
+            for (r, c), value in grid.items()
+            if c == 0 and r >= sheets.SUMMARY_FIRST_ROW - 1
+        }
 
     def rows(self):
         """Claim ID -> {heading: value}, checking no claim is there twice."""
@@ -138,10 +165,10 @@ class SheetSyncTests(SheetBase):
         run = self.create_run()
         # HR's own column beside ours is left alone.
         self.sheet.grid[1, 15] = "HR note"
-        before = dict(self.sheet.grid)
+        before = deepcopy(self.sheet.tabs)
         self.sync(run)
         self.sync(run)
-        self.assertEqual(self.sheet.grid, before)
+        self.assertEqual(self.sheet.tabs, before)
         self.assertEqual(len(self.sheet.rows()), 2)
         self.assertIn(expense.claim_id, self.sheet.rows())
 
@@ -241,14 +268,65 @@ class SheetSyncTests(SheetBase):
         ).update(email="pay-alice@test.horilla")
         self.assertContains(self.sync(run), "share an email")
         self.assertEqual(self.sheet.rows()[expense.claim_id]["Status"], "Check email")
+        self.assertEqual(
+            self.sheet.summary()["pay-alice@test.horilla"],
+            ("CHECK EMAIL", "CHECK EMAIL"),
+        )
         self.assertEqual(self.sheet.to_pay(), {})
 
     def test_tab_grows_past_its_last_row(self):
-        self.sheet.row_count = 2
+        self.sheet.tabs[sheets.TAB] = {}
+        self.sheet.row_count[sheets.TAB] = 2
         for amount in (1, 2, 3):
             self.expense(self.alice, amount)
         self.create_run()
         self.assertEqual(len(self.sheet.rows()), 3)
+
+    def test_summary_matches_hr_sample_and_lists_every_employee(self):
+        make_employee(company=make_company("Other Co"), email="far@test.horilla")
+        left = make_employee(company=self.company, email="left@test.horilla")
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        grid = self.sheet.tabs[sheets.SUMMARY_TAB]
+        self.assertEqual(
+            [grid[3, 0], grid[3, 2], grid[4, 0], grid[4, 2], grid[4, 3]],
+            ["Period from", "Period to", "Payment date", "Include late unpaid", "Yes"],
+        )
+        self.assertEqual(
+            [grid[7, c] for c in range(3)], ["Employee email", "Expense CAD", "Check"]
+        )
+        self.assertLessEqual(
+            {"pay-alice@test.horilla", "far@test.horilla", "left@test.horilla"},
+            set(self.sheet.summary()),
+        )
+        type(left).objects.entire().filter(pk=left.pk).update(is_active=False)
+        self.sync(run)
+        self.assertNotIn("left@test.horilla", self.sheet.summary())
+
+    def test_cad_shown_on_the_sheet_is_kept_when_marked_paid(self):
+        self.expense(self.alice, 100)
+        self.expense(self.bob, 5)
+        run = self.create_run()
+        shown = {"pay-alice@test.horilla": (46, "Ready")}
+        shown["pay-bob@test.horilla"] = ("CHECK RATE", "CHECK RATE")
+        grid = self.sheet.tabs[sheets.SUMMARY_TAB]
+        for (r, c), value in list(grid.items()):
+            if c == 0 and value in shown:
+                grid[r, 1], grid[r, 2] = shown[value]
+        self.mark_paid(run)
+        run.refresh_from_db()
+        self.assertEqual(run.cad_paid, {"pay-alice@test.horilla": "46.00"})
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertContains(page, "46.00")
+        self.assertIsNone(page.context["cad_total"])  # Bob's is not known
+
+    def test_sheet_failure_never_stops_marking_paid(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        self.sheet.fail = True
+        self.mark_paid(run)
+        run.refresh_from_db()
+        self.assertEqual((run.status, run.cad_paid), (PayoutRun.PAID, {}))
 
     def test_a_damaged_tab_is_reported_not_guessed(self):
         self.expense(self.alice, 100)
@@ -489,9 +567,9 @@ class SheetClientErrorTests(PayrollBase):
                 with self.subTest(status=status), self.assertRaisesMessage(
                     sheets.SheetSyncError, text
                 ):
-                    self.client_with(status).tab()
+                    self.client_with(status).tab(sheets.TAB)
         with self.assertRaisesMessage(sheets.SheetSyncError, "could not be reached"):
-            self.client_with(raises=OSError("timeout")).tab()
+            self.client_with(raises=OSError("timeout")).tab(sheets.TAB)
 
     def test_missing_settings_refuse_to_connect(self):
         with mock.patch.dict(

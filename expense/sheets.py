@@ -1,10 +1,13 @@
 """
 expense/sheets.py
 
-Writes expense claims to the "Portal Claims" tab of the expense Google Sheet,
-one row per claim, in the currency each was paid in. The Sheet converts them
-to CAD (Google Finance) and the separate payroll Sheet reads each employee's
-CAD total by company email.
+Writes two tabs of the expense Google Sheet:
+
+- "Portal Claims": one row per claim, in the currency it was paid in.
+- "Portal Summary": the layout of HR's sample Summary. One row per employee
+  with formulas that add up their unpaid claims and convert each currency to
+  CAD with live Google Finance rates. The separate payroll Sheet reads each
+  employee's CAD total from here by company email.
 
 A claim is found by its Claim ID in column A: its row is updated in place, and
 only a claim not there yet gets a new row, so syncing again never duplicates.
@@ -16,8 +19,9 @@ Rows are never removed: a paid claim stays as history with Status "Paid".
     Withdrawn     its run was cancelled; not to be paid now
     Check email   two employees share this email; not counted until fixed
 
-Horilla writes only columns A to N of this tab. Everything goes in one request
-that Google applies whole or not at all, so a claim is never half written.
+Horilla writes only columns A to N of the claims tab and A to H of the summary.
+Everything goes in one request that Google applies whole or not at all, so a
+claim is never half written.
 
 Configuration lives in the server .env, never in the repository:
     PAYROLL_EXPENSE_SHEET_ID      the sheet's ID (or its full link)
@@ -41,7 +45,13 @@ logger = logging.getLogger(__name__)
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 API = "https://sheets.googleapis.com/v4/spreadsheets"
 TAB = "Portal Claims"
+SUMMARY_TAB = "Portal Summary"
 CLAIM_ID_COLUMN = f"'{TAB}'!A:A"
+# Where HR's sample Summary has them, so payroll reads the same cells.
+SUMMARY_FIRST_ROW = 9
+SUMMARY_WIDTH = 8
+READY = "Ready"
+CHECK_RATE = "CHECK RATE"
 TIMEOUT = 20
 HEADERS = [
     "Claim ID",
@@ -178,24 +188,38 @@ class SheetClient:
             raise SheetSyncError("Google Sheets returned an error. Try again.")
         return response.json() if response.content else {}
 
-    def tab(self):
-        """The claims tab's id and row count, adding the tab if missing."""
+    def tab(self, title):
+        """A tab's id and row count, adding the tab if missing."""
         data = self._call(
             "GET", "?fields=sheets.properties(sheetId,title,gridProperties.rowCount)"
         )
         for sheet in data.get("sheets", []):
-            if sheet["properties"]["title"] == TAB:
+            if sheet["properties"]["title"] == title:
                 return sheet["properties"]
-        added = self.update([{"addSheet": {"properties": {"title": TAB}}}])
+        added = self.update([{"addSheet": {"properties": {"title": title}}}])
         return added["replies"][0]["addSheet"]["properties"]
+
+    def values(self, cell_range):
+        """The results shown in ``cell_range``; numbers come as numbers."""
+        data = self._call(
+            "GET",
+            f"/values/{quote(cell_range)}",
+            params={"valueRenderOption": "UNFORMATTED_VALUE"},
+        )
+        return data.get("values", [])
 
     def claim_ids(self):
         """Column A, top to bottom."""
-        data = self._call("GET", f"/values/{quote(CLAIM_ID_COLUMN)}")
-        return [row[0].strip() if row else "" for row in data.get("values", [])]
+        return [
+            str(row[0]).strip() if row else "" for row in self.values(CLAIM_ID_COLUMN)
+        ]
 
     def update(self, requests):
         return self._call("POST", ":batchUpdate", json={"requests": requests})
+
+
+class Formula(str):
+    """A formula written by this module; every other text is stored as text."""
 
 
 def _cell(value):
@@ -203,6 +227,13 @@ def _cell(value):
     A typed cell. Text is stored as text, so nothing an employee typed runs as
     a formula; dates and amounts stay real dates and numbers for the Sheet.
     """
+    if isinstance(value, Formula):
+        return {
+            "userEnteredValue": {"formulaValue": str(value)},
+            "userEnteredFormat": {
+                "numberFormat": {"type": "NUMBER", "pattern": "#,##0.00##"}
+            },
+        }
     if value is None or value == "":
         return {}
     if isinstance(value, date):
@@ -223,13 +254,120 @@ def _cell(value):
     return {"userEnteredValue": {"stringValue": str(value)}}
 
 
-def write_claims(rows, client=None):
+def _cells_request(tab, row_index, rows):
+    return {
+        "updateCells": {
+            "start": {
+                "sheetId": tab["sheetId"],
+                "rowIndex": row_index,
+                "columnIndex": 0,
+            },
+            "rows": [{"values": [_cell(value) for value in row]} for row in rows],
+            "fields": "userEnteredValue,userEnteredFormat.numberFormat",
+        }
+    }
+
+
+def _grow_requests(tab, needed):
+    """Google refuses cells below a tab's last row, so add rows first."""
+    missing = needed - tab["gridProperties"]["rowCount"]
+    if missing <= 0:
+        return []
+    return [
+        {
+            "appendDimension": {
+                "sheetId": tab["sheetId"],
+                "dimension": "ROWS",
+                "length": missing,
+            }
+        }
+    ]
+
+
+def summary_rows(run, emails, shared, currencies):
+    """
+    The summary tab, row by row: what ``run`` covers (None: no run yet), the
+    live rates (columns F to H), and one line per email. An email in
+    ``shared`` gets a warning instead of a total. A currency without a rate
+    turns the totals that need it into a warning, never into zero.
+    """
+    rate_rows = range(SUMMARY_FIRST_ROW, SUMMARY_FIRST_ROW + len(currencies))
+    email, amount, currency, status = (
+        f"'{TAB}'!${letter}:${letter}" for letter in ("B", "I", "J", "K")
+    )
+    rows = [
+        ["Bevy expenses"],
+        ["Summary (written by the HR portal, do not edit)"],
+        [],
+        [
+            "Period from",
+            run.period_start if run else "",
+            "Period to",
+            run.period_end if run else "",
+        ],
+        [
+            "Payment date",
+            (run.paid_on or "Not paid yet") if run else "",
+            "Include late unpaid",
+            ("Yes" if run.include_older else "No") if run else "",
+        ],
+        ["Expense-only totals. Payroll and salary stay in a separate file."],
+        [],
+        ["Employee email", "Expense CAD", "Check", "", "", "Currency", "CAD rate", ""],
+    ]
+    for offset in range(max(len(emails), len(currencies))):
+        line = SUMMARY_FIRST_ROW + offset
+        row = ["", "", "", "", "", "", "", ""]
+        if offset < len(emails):
+            row[0] = emails[offset]
+            if emails[offset] in shared:
+                row[1] = row[2] = CHECK_EMAIL.upper()
+            else:
+                mine = f'{email},$A{line},{status},"{APPROVED}"'
+                converted = "+".join(
+                    f"COUNTIFS({mine},{currency},$F${r})*($G${r}>0)" for r in rate_rows
+                )
+                total = "+".join(
+                    f"SUMIFS({amount},{mine},{currency},$F${r})*$G${r}"
+                    for r in rate_rows
+                )
+                row[1] = Formula(
+                    f'=IF($C{line}="{READY}",ROUND({total},2),"{CHECK_RATE}")'
+                )
+                row[2] = Formula(
+                    f'=IF(COUNTIFS({mine})={converted},"{READY}","{CHECK_RATE}")'
+                )
+        if offset < len(currencies):
+            code = currencies[offset]
+            row[5] = code
+            row[6] = (
+                1
+                if code == "CAD"
+                else Formula(f'=IFERROR(GOOGLEFINANCE("CURRENCY:{code}CAD"),0)')
+            )
+            row[7] = Formula(f'=IF($G{line}>0,"OK","NO RATE")')
+        rows.append(row)
+    return rows
+
+
+def read_cad_totals():
+    """{email: CAD total} as the summary shows them now, warnings left out."""
+    totals = {}
+    cells = f"'{SUMMARY_TAB}'!A{SUMMARY_FIRST_ROW}:C"
+    for row in SheetClient().values(cells):
+        if len(row) == 3 and row[2] == READY and isinstance(row[1], (int, float)):
+            totals[row[0]] = f"{row[1]:.2f}"
+    return totals
+
+
+def write_claims(rows, summary, client=None):
     """
     Bring the claims tab to ``rows`` (lists in HEADERS order): known Claim IDs
-    are updated where they are, new ones added below. Raises SheetSyncError.
+    are updated where they are, new ones added below. ``summary`` (from
+    summary_rows) replaces the summary tab. Raises SheetSyncError.
     """
     client = client or SheetClient()
-    tab = client.tab()
+    tab = client.tab(TAB)
     ids = client.claim_ids()
     if ids and ids[0] not in ("", HEADERS[0]):
         raise SheetSyncError(
@@ -255,30 +393,22 @@ def write_claims(rows, client=None):
             index, end = end, end + 1
         writes.append((index, row))
 
-    requests = []
-    have = tab["gridProperties"]["rowCount"]
-    if end > have:
-        requests.append(
-            {
-                "appendDimension": {
+    requests = _grow_requests(tab, end)
+    requests += [_cells_request(tab, index, [row]) for index, row in writes]
+
+    tab = client.tab(SUMMARY_TAB)
+    requests += _grow_requests(tab, len(summary))
+    requests.append(  # clear first: the list of employees may be shorter now
+        {
+            "updateCells": {
+                "range": {
                     "sheetId": tab["sheetId"],
-                    "dimension": "ROWS",
-                    "length": end - have,
-                }
+                    "startColumnIndex": 0,
+                    "endColumnIndex": SUMMARY_WIDTH,
+                },
+                "fields": "userEnteredValue",
             }
-        )
-    for index, row in writes:
-        requests.append(
-            {
-                "updateCells": {
-                    "start": {
-                        "sheetId": tab["sheetId"],
-                        "rowIndex": index,
-                        "columnIndex": 0,
-                    },
-                    "rows": [{"values": [_cell(value) for value in row]}],
-                    "fields": "userEnteredValue,userEnteredFormat.numberFormat",
-                }
-            }
-        )
+        }
+    )
+    requests.append(_cells_request(tab, 0, summary))
     client.update(requests)

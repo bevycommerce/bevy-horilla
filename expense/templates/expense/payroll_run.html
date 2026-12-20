@@ -18,7 +18,7 @@
             <div class="pr-grid">
                 <div class="pr-stat"><div class="pr-stat-label">{% trans "Employees" %}</div><div class="pr-stat-value">{{ employee_count }}</div></div>
                 <div class="pr-stat"><div class="pr-stat-label">{% trans "Expenses" %}</div><div class="pr-stat-value">{{ expense_count }}</div></div>
-                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total, as paid" %}</div><div style="margin-top: 8px">{% include "expense/_totals.html" with totals=totals %}</div><div class="pr-muted" style="margin-top: 6px">{% trans "the Sheet converts to CAD" %}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total, as paid" %}</div><div style="margin-top: 8px">{% include "expense/_totals.html" with totals=totals %}</div><div class="pr-muted" style="margin-top: 6px">{% if cad_total is not None %}{% trans "In CAD when marked paid:" %} <strong>CAD {{ cad_total|floatformat:"2g" }}</strong>{% else %}{% trans "the Sheet converts to CAD" %}{% endif %}</div></div>
             </div>
 
             {% if run.status == "paid" %}
@@ -88,7 +88,7 @@
             {% if run.status == "prepared" %}
                 <div class="pr-card">
                     <div class="pr-card-title">{% trans "Mark as paid" %}</div>
-                    <p class="pr-muted" style="margin-bottom: 10px">{% trans "Do this after the salaries with these reimbursements were sent. Every expense becomes Paid and each employee is notified. This cannot be undone." %}</p>
+                    <p class="pr-muted" style="margin-bottom: 10px">{% trans "Do this on the day the salaries are sent. Every expense becomes Paid here and on the Sheet, each person's CAD amount is saved with this run, and each employee is notified. This cannot be undone." %}</p>
                     <form method="post" action="{% url 'expense-payroll-paid' run.pk %}" hx-boost="false" class="pr-form">
                         {% csrf_token %}
                         <label>{% trans "Paid on" %}<input class="pr-input" type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
@@ -102,7 +102,7 @@
             <div class="pr-card-title">{% trans "Per employee" %}</div>
             <div class="pr-table-box" style="margin-bottom: 18px">
                 <table class="pr-table">
-                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th>{% trans "Total" %}</th></tr></thead>
+                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th>{% trans "Total" %}</th>{% if run.cad_paid %}<th class="pr-num">{% trans "CAD when paid" %}</th>{% endif %}</tr></thead>
                     <tbody>
                         {% for person in people %}
                             <tr>
@@ -111,9 +111,10 @@
                                 <td data-label="{% trans 'Company Email' %}">{{ person.employee_email|default:"-" }}</td>
                                 <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ person.count }}</td>
                                 <td data-label="{% trans 'Total' %}"><div>{% include "expense/_totals.html" with totals=person.totals %}</div></td>
+                                {% if run.cad_paid %}<td class="pr-num" data-label="{% trans 'CAD when paid' %}">{{ person.cad|default:"-" }}</td>{% endif %}
                             </tr>
                         {% empty %}
-                            <tr><td colspan="5" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
+                            <tr><td colspan="6" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

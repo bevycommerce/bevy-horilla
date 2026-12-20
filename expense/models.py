@@ -297,6 +297,9 @@ class PayoutRun(models.Model):
 
     paid_on = models.DateField(null=True, blank=True, verbose_name=_("Paid on"))
     payment_reference = models.CharField(max_length=100, blank=True, default="")
+    # Each employee's CAD total on the Sheet when the run was marked paid, by
+    # email: the Sheet's rates are live, so it could not be looked up later.
+    cad_paid = models.JSONField(default=dict, blank=True)
     closed_by_name = models.CharField(max_length=150, blank=True, default="")
     closed_at = models.DateTimeField(null=True, blank=True)
     cancel_reason = models.CharField(max_length=300, blank=True, default="")

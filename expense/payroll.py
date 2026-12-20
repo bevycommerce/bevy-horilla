@@ -26,6 +26,7 @@ import io
 import logging
 from collections import OrderedDict
 from datetime import date, timedelta
+from decimal import Decimal
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -524,14 +525,29 @@ def claim_row(item, status):
     ]
 
 
+def _summary(owners):
+    """The summary tab: every active employee, for the open or latest paid run."""
+    run = (
+        open_run()
+        or PayoutRun.objects.filter(status=PayoutRun.PAID).order_by("-id").first()
+    )
+    return sheets.summary_rows(
+        run,
+        sorted(email for email in owners if email),
+        {email for email, people in owners.items() if len(people) > 1},
+        [code for code, _label in Expense.CURRENCY_CHOICES],
+    )
+
+
 def sheet_rows():
     """
     Every claim ever put in a run, once, with its state now: to be paid, paid,
     or taken out of payroll again. The Sheet is always brought to this, so any
     sync repairs whatever an earlier one missed.
 
-    Also returns the names of people whose email is now shared: their unpaid
-    claims are marked so the Sheet does not pay them to the wrong person.
+    Also returns the summary tab, and the names of people whose email is now
+    shared: their unpaid claims are marked so the Sheet does not pay them to
+    the wrong person.
     """
     latest = {}
     for item in (
@@ -556,7 +572,7 @@ def sheet_rows():
         else:
             status = sheets.APPROVED
         rows.append(claim_row(item, status))
-    return rows, sorted(unclear)
+    return rows, _summary(owners), sorted(unclear)
 
 
 def sync_to_sheet(request, run, quiet=False):
@@ -581,9 +597,9 @@ def sync_to_sheet(request, run, quiet=False):
         # One writer at a time, and the claims are read after the lock, so an
         # older state can never be written over a newer one.
         PayoutRun.objects.select_for_update().order_by("pk").first()
-        rows, unclear = sheet_rows()
+        rows, summary, unclear = sheet_rows()
         try:
-            sheets.write_claims(rows)
+            sheets.write_claims(rows, summary)
         except sheets.SheetSyncError as error:
             this.update(sheet_error=str(error)[:500])
             messages.error(
@@ -621,6 +637,9 @@ def payroll_run(request, run_id):
     """One run: who it pays, its expenses, sync, download, mark paid or cancel."""
     run = _get_run(request, run_id)
     items = _run_items(run)
+    people = _summarise(items)
+    for person in people:
+        person["cad"] = run.cad_paid.get(person["employee_email"])
     new = []
     if run.status == PayoutRun.PREPARED:
         new = list(
@@ -637,7 +656,13 @@ def payroll_run(request, run_id):
         {
             "run": run,
             "items": items,
-            "people": _summarise(items),
+            "people": people,
+            # Only when everyone's is known: a partial sum would mislead.
+            "cad_total": (
+                sum(Decimal(person["cad"]) for person in people)
+                if people and all(person["cad"] for person in people)
+                else None
+            ),
             "totals": _sum_by_currency(run.items.all()),
             "expense_count": run.items.count(),
             "employee_count": run.items.values("employee_id").distinct().count(),
@@ -753,6 +778,23 @@ def _workbook(rows):
     return output.getvalue()
 
 
+def _cad_on_sheet(run):
+    """
+    What the Sheet shows in CAD for each person in the run, to keep with it.
+    Never stops a run from being marked paid: without a usable Sheet, it is
+    simply not recorded.
+    """
+    if not sheets.is_configured() or not run.sheet_synced_at or run.sheet_error:
+        return {}
+    try:
+        totals = sheets.read_cad_totals()
+    except Exception:
+        logger.exception("Could not read the CAD totals of run %s", run.pk)
+        return {}
+    emails = set(run.items.filter(active=True).values_list("employee_email", flat=True))
+    return {email: total for email, total in totals.items() if email in emails}
+
+
 @login_required
 @permission_required(PAYROLL_PERM)
 @require_POST
@@ -797,6 +839,7 @@ def payroll_mark_paid(request, run_id):
         run.status = PayoutRun.PAID
         run.paid_on = paid_on
         run.payment_reference = reference
+        run.cad_paid = _cad_on_sheet(run)
         run.closed_by_name = _actor_name(request.user)
         run.closed_at = timezone.now()
         run.save()

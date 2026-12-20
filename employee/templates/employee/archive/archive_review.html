@@ -1,0 +1,102 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "employee/archive/_styles.html" %}
+    <style>
+        .bv-review { max-width: 860px; }
+        .bv-review .bv-card { margin-bottom: 16px; }
+        .bv-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; margin: 0; }
+        .bv-facts dt { font-size: 12.5px; color: var(--bv-muted); }
+        .bv-facts dd { margin: 4px 0 0; font-size: 15px; color: var(--bv-ink); overflow-wrap: anywhere; }
+        .bv-checks { list-style: none; margin: 0; padding: 0; }
+        .bv-checks li { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--bv-soft); font-size: 13.5px; }
+        .bv-checks li:last-child { border-bottom: 0; }
+        .bv-mark { flex: 0 0 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 800; }
+        .bv-mark--ok { background: var(--bv-mint); color: var(--bv-green); }
+        .bv-mark--no { background: var(--bv-warn-bg); color: var(--bv-warn); }
+        .bv-field { margin-bottom: 14px; }
+        .bv-field label { display: block; margin-bottom: 6px; font-size: 12.5px; font-weight: 600; color: var(--bv-muted); }
+        .bv-input { width: 100%; height: 42px; padding: 0 12px; border: 1px solid var(--bv-line); border-radius: 10px; background: var(--bv-field); color: var(--bv-ink); font-size: 14px; }
+        textarea.bv-input { height: auto; min-height: 84px; padding: 10px 12px; line-height: 1.55; resize: vertical; font-family: inherit; }
+        .bv-input:focus { outline: none; border-color: var(--bv-green); box-shadow: 0 0 0 3px var(--bv-mint); }
+        .bv-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+        .bv-actions form { margin: 0; }
+        @media (max-width: 640px) { .bv-facts { grid-template-columns: 1fr; } .bv-actions .bv-btn { flex: 1 1 auto; justify-content: center; } }
+    </style>
+    <div class="oh-wrapper">
+        <div class="bv bv-review">
+            <div class="bv-head">
+                <div>
+                    <div class="bv-eyebrow">{% trans "Archives" %}</div>
+                    <h1 class="bv-title">{% trans "Keep, restore or delete" %}</h1>
+                    <div class="bv-sub">{% trans "Deletion is a deliberate administrative decision." %}</div>
+                </div>
+                <a class="bv-link" href="{% url 'employee-archived' %}">&larr; {% trans "Archived employees" %}</a>
+            </div>
+
+            {% if errors.general %}<div class="bv-note bv-note--bad" style="margin-bottom: 16px">{{ errors.general }}</div>{% endif %}
+
+            <div class="bv-card bv-pad">
+                <dl class="bv-facts">
+                    <div><dt>{% trans "Employee" %}</dt><dd>{{ employee.get_full_name }}</dd></div>
+                    <div><dt>{% trans "Badge / email" %}</dt><dd>{% if employee.badge_id %}{{ employee.badge_id }} · {% endif %}{{ employee.email|default:"-" }}</dd></div>
+                    <div><dt>{% trans "Archived on (read-only)" %}</dt><dd class="bv-mono">{{ archived_on|date:"d M Y" }}</dd></div>
+                    <div><dt>{% trans "Time in archive" %}</dt><dd class="bv-mono">{% blocktrans count counter=days %}{{ counter }} day{% plural %}{{ counter }} days{% endblocktrans %}</dd></div>
+                </dl>
+            </div>
+
+            <div class="bv-card bv-pad">
+                <h2 class="bv-card-title" style="margin-bottom: 8px">{% trans "Retention and device checks" %}</h2>
+                <ul class="bv-checks">
+                    <li>
+                        {% if days >= retention_days %}<span class="bv-mark bv-mark--ok" aria-hidden="true">&#10003;</span>{% else %}<span class="bv-mark bv-mark--no" aria-hidden="true">!</span>{% endif %}
+                        <span>{% blocktrans %}At least {{ retention_days }} days in the archive.{% endblocktrans %}</span>
+                    </li>
+                    <li>
+                        {% if not devices %}<span class="bv-mark bv-mark--ok" aria-hidden="true">&#10003;</span>{% else %}<span class="bv-mark bv-mark--no" aria-hidden="true">!</span>{% endif %}
+                        <span>{% trans "Every assigned device returned." %}{% for item in devices %}<br><span class="bv-sub">{% trans "Not returned" %}: {{ item.asset_id }}</span>{% endfor %}</span>
+                    </li>
+                </ul>
+                {% if blocks %}
+                    <div class="bv-note bv-note--bad" style="margin-top: 12px" role="status">
+                        <strong>{% trans "Deletion blocked" %}</strong>
+                        {% for reason in blocks %}<div>{{ reason }}</div>{% endfor %}
+                        <div>{% trans "Nothing is deleted automatically. Keep the employee archived until the checks pass." %}</div>
+                    </div>
+                {% endif %}
+            </div>
+
+            <div class="bv-card bv-pad">
+                <div class="bv-actions" style="margin-bottom: 18px">
+                    <form method="post" hx-boost="false">
+                        {% csrf_token %}
+                        <button class="bv-btn bv-btn--primary" type="submit" name="action" value="keep">{% trans "Keep archived" %}</button>
+                    </form>
+                    <form method="post" hx-boost="false" onsubmit="return confirm('{% trans "Restore this employee? Their login works again." %}')">
+                        {% csrf_token %}
+                        <button class="bv-btn" type="submit" name="action" value="restore">{% trans "Restore employee" %}</button>
+                    </form>
+                </div>
+
+                <h2 class="bv-card-title" style="margin-bottom: 10px">{% trans "Delete after checks" %}</h2>
+                <form method="post" hx-boost="false">
+                    {% csrf_token %}
+                    <fieldset {% if blocks %}disabled{% endif %} style="border: 0; padding: 0; margin: 0">
+                        <div class="bv-field">
+                            <label for="bv-reason">{% trans "Decision reason" %} *</label>
+                            <textarea class="bv-input" id="bv-reason" name="reason" maxlength="1000" required>{{ values.reason }}</textarea>
+                            {% if errors.reason %}<div class="bv-msg">{{ errors.reason }}</div>{% endif %}
+                        </div>
+                        <div class="bv-field">
+                            <label for="bv-confirm">{% blocktrans with name=employee.get_full_name %}Type "{{ name }}" to confirm deletion{% endblocktrans %} *</label>
+                            <input class="bv-input" id="bv-confirm" name="confirm_name" autocomplete="off" value="{{ values.confirm_name }}" required>
+                            {% if errors.confirm_name %}<div class="bv-msg">{{ errors.confirm_name }}</div>{% endif %}
+                        </div>
+                        <button class="bv-btn bv-btn--danger" type="submit" name="action" value="delete">{% trans "Delete permanently" %}</button>
+                    </fieldset>
+                    {% if blocks %}<div class="bv-sub" style="margin-top: 8px">{% trans "Delete is turned off until the checks above pass." %}</div>{% endif %}
+                </form>
+            </div>
+        </div>
+    </div>
+{% endblock %}

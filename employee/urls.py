@@ -16,6 +16,7 @@ from employee import (
     policies,
     requests,
     views,
+    views_archive,
     work_schedules,
 )
 from employee.cbv import (
@@ -233,6 +234,16 @@ urlpatterns = [
         "employee-bulk-send-invitation/",
         views.employee_bulk_send_invitation,
         name="employee-bulk-send-invitation",
+    ),
+    path(
+        "archived-employees/",
+        views_archive.archived_employees,
+        name="employee-archived",
+    ),
+    path(
+        "archived-employees/<int:employee_id>/",
+        views_archive.archive_review,
+        name="employee-archive-review",
     ),
     path(
         "employee-archive/<int:obj_id>/",

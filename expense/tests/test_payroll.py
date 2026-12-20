@@ -15,6 +15,7 @@ from django.test import TestCase
 from django.urls import reverse
 from openpyxl import load_workbook
 
+from expense import sheets
 from expense.models import Expense, ExpenseReview, PayoutRun, PayoutRunItem
 from horilla.testkit import make_company, make_employee, make_user
 from notifications.models import Notification
@@ -59,7 +60,13 @@ class PayrollBase(TestCase):
         self.client.force_login(self.hr_user)
 
     def expense(
-        self, employee, amount, when=TODAY, status=Expense.APPROVED, vendor="Cafe"
+        self,
+        employee,
+        amount,
+        when=TODAY,
+        status=Expense.APPROVED,
+        vendor="Cafe",
+        currency="BDT",
     ):
         expense = Expense.objects.create(
             employee_id=employee,
@@ -67,6 +74,7 @@ class PayrollBase(TestCase):
             vendor=vendor,
             description="Client lunch",
             amount=amount,
+            currency=currency,
             status=status,
         )
         if status == Expense.APPROVED:
@@ -85,7 +93,7 @@ class PayrollBase(TestCase):
             {"from": start.isoformat(), "to": end.isoformat(), "older": older},
         )
 
-    def create_run(self, start=None, end=TODAY, older="1", rate="100"):
+    def create_run(self, start=None, end=TODAY, older="1"):
         start = start or TODAY.replace(day=1)
         shown = self.preview(start, end, older).context["preview_key"]
         self.last_response = self.client.post(
@@ -95,11 +103,20 @@ class PayrollBase(TestCase):
                 "to": end.isoformat(),
                 "older": older,
                 "preview_key": shown,
-                "rate": rate,
             },
             follow=True,
         )
         return PayoutRun.objects.order_by("id").last()
+
+    def totals(self, run):
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        return page.context["totals"]
+
+    def mark_paid(self, run):
+        return self.client.post(
+            reverse("expense-payroll-paid", args=[run.pk]),
+            {"paid_on": TODAY.isoformat()},
+        )
 
 
 class PrepareRunTests(PayrollBase):
@@ -116,13 +133,13 @@ class PrepareRunTests(PayrollBase):
         self.assertEqual(
             {e.pk for e in response.context["expenses"]}, {inside.pk, older.pk}
         )
-        self.assertEqual(response.context["total"], 140)
+        self.assertEqual(response.context["totals"], [("BDT", 140)])
         self.assertEqual(response.context["older_count"], 1)
         self.assertEqual(response.context["later_count"], 1)
         person = response.context["people"][0]
         # The email is matched in lower case, as the salary sheet matches it.
         self.assertEqual(person["employee_email"], "pay-alice@test.horilla")
-        self.assertEqual((person["count"], person["total"]), (2, 140))
+        self.assertEqual((person["count"], person["totals"]), (2, [("BDT", 140)]))
 
         without_older = self.preview(start, TODAY, older="0")
         self.assertEqual([e.pk for e in without_older.context["expenses"]], [inside.pk])
@@ -139,15 +156,13 @@ class PrepareRunTests(PayrollBase):
         b1 = self.expense(self.bob, 70)
         run = self.create_run()
         self.assertEqual(run.status, PayoutRun.PREPARED)
-        self.assertEqual(
-            (run.expense_count, run.employee_count, run.total_amount), (3, 2, 195)
-        )
+        self.assertEqual(self.totals(run), [("BDT", 195)])
         self.assertEqual(
             set(run.items.values_list("expense_id", flat=True)), {a1.pk, a2.pk, b1.pk}
         )
         item = run.items.get(expense=a1)
         self.assertEqual(item.employee_email, "pay-alice@test.horilla")
-        self.assertTrue(run.code.startswith(f"EXP-{TODAY:%Y%m}-"))
+        self.assertTrue(run.code.startswith(f"PAY-{TODAY:%Y%m}-"))
         # Reserved expenses are not offered to the next run.
         self.assertEqual(
             list(self.preview(TODAY.replace(day=1), TODAY).context["expenses"]), []
@@ -167,7 +182,6 @@ class PrepareRunTests(PayrollBase):
                 "to": TODAY.isoformat(),
                 "older": "1",
                 "preview_key": shown,
-                "rate": "100",
             },
             follow=True,
         )
@@ -186,7 +200,6 @@ class PrepareRunTests(PayrollBase):
         other = PayoutRun.objects.create(
             period_start=TODAY,
             period_end=TODAY,
-            cad_rate=1,
             status=PayoutRun.PAID,
         )
         with self.assertRaises(IntegrityError), transaction.atomic():
@@ -194,6 +207,7 @@ class PrepareRunTests(PayrollBase):
                 run=other,
                 expense=expense,
                 amount=100,
+                currency="BDT",
                 employee=self.alice,
                 employee_name="A",
             )
@@ -203,6 +217,7 @@ class PrepareRunTests(PayrollBase):
             run=other,
             expense=expense,
             amount=100,
+            currency="BDT",
             employee=self.alice,
             employee_name="A",
         )
@@ -218,31 +233,25 @@ class PrepareRunTests(PayrollBase):
 
 
 class ExportTests(PayrollBase):
-    def test_excel_has_summary_and_expenses_and_guards_formulas(self):
-        self.expense(self.alice, 100, vendor='=HYPERLINK("http://x")')
-        self.expense(self.alice, 25)
-        self.expense(self.bob, 70)
+    def test_excel_lists_every_claim_in_its_currency_and_guards_formulas(self):
+        self.expense(self.alice, "100.50", vendor='=HYPERLINK("http://x")')
+        usd = self.expense(self.alice, 25, currency="USD")
         run = self.create_run()
         response = self.client.get(
             reverse("expense-payroll-export", args=[run.pk, "xlsx"])
         )
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(f"{run.code}-payroll.xlsx", response["Content-Disposition"])
-        book = load_workbook(io.BytesIO(response.content))
-        self.assertEqual(book.sheetnames, ["Payroll_Summary", "Expenses"])
-        summary = list(book["Payroll_Summary"].values)
-        self.assertEqual(summary[0][0], "Run ID")
-        by_email = {row[3]: row for row in summary[1:]}
-        self.assertEqual(
-            by_email["pay-alice@test.horilla"][6:10], (2, 125, 1.25, "READY")
+        self.assertIn(f"{run.code}-expenses.xlsx", response["Content-Disposition"])
+        rows = list(load_workbook(io.BytesIO(response.content)).active.values)
+        self.assertEqual(list(rows[0]), sheets.HEADERS)
+        by_id = {row[0]: row for row in rows[1:]}
+        self.assertEqual(by_id[usd.claim_id][8:11], (25, "USD", "Approved"))
+        self.assertIn(
+            ('\'=HYPERLINK("http://x")', 100.5), [(r[6], r[8]) for r in rows[1:]]
         )
-        self.assertEqual(by_email["pay-bob@test.horilla"][7], 70)
-        vendors = [row[6] for row in list(book["Expenses"].values)[1:]]
-        self.assertIn('\'=HYPERLINK("http://x")', vendors)
         run.refresh_from_db()
         self.assertIsNotNone(run.downloaded_at)
 
-    def test_csv_has_one_row_per_employee(self):
+    def test_csv_has_one_row_per_claim(self):
         self.expense(self.alice, 100)
         self.expense(self.alice, 25)
         run = self.create_run()
@@ -250,10 +259,8 @@ class ExportTests(PayrollBase):
             reverse("expense-payroll-export", args=[run.pk, "csv"])
         )
         rows = list(csv.reader(io.StringIO(response.content.decode("utf-8-sig"))))
-        self.assertEqual(rows[0][:2], ["Run ID", "Employee ID"])
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[1][0], run.code)
-        self.assertEqual(rows[1][7], "125")
+        self.assertEqual(rows[0], sheets.HEADERS)
+        self.assertEqual(sorted(r[8] for r in rows[1:]), ["100.00", "25.00"])
 
     def test_unknown_format_is_not_found(self):
         self.expense(self.alice, 100)
@@ -345,7 +352,7 @@ class CloseRunTests(PayrollBase):
             (run.status, run.cancel_reason), (PayoutRun.CANCELLED, "Wrong period")
         )
         # Totals stay for the record; the expense is free for the next run.
-        self.assertEqual(run.total_amount, 100)
+        self.assertEqual(self.totals(run), [("BDT", 100)])
         self.assertEqual(
             [
                 e.pk

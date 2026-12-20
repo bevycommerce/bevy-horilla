@@ -1,0 +1,1 @@
+{% for currency, total in totals %}{% if not forloop.first %} · {% endif %}{{ currency }} {{ total|floatformat:"2g" }}{% endfor %}

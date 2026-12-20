@@ -1,26 +1,23 @@
 """
 expense/sheets.py
 
-Writes a payroll run to the "expenses for payroll" Google Sheet, so the
-salary workbook reads each employee's expense total by company email (with
-IMPORTRANGE) and nobody copies files by hand.
+Writes expense claims to the "Portal Claims" tab of the expense Google Sheet,
+one row per claim, in the currency each was paid in. The Sheet converts them
+to CAD (Google Finance) and the separate payroll Sheet reads each employee's
+CAD total by company email.
 
-The sheet holds one tab Horilla owns, rewritten on every sync:
+A claim is found by its Claim ID in column A: its row is updated in place, and
+only a claim not there yet gets a new row, so syncing again never duplicates.
+Rows are never removed: a paid claim stays as history with Status "Paid".
 
-    A1  title
-    A2  Sync status   B2  SYNCING while writing, COMPLETE when done
-    A3  Run ID        B3  EXP-202612-0007
-    A4  Expense period
-    A5  Run status    B5  READY / PAID / CANCELLED
-    A6  CAD rate
-    A7  Last synced
-    row 9  headers: Company Email | Employee | Employee ID | Expenses (local) | Expenses CAD | Expenses
-    row 10+ one row per employee
+    Status        meaning for the Sheet's totals
+    Approved      to be paid: the only one to count
+    Paid          already paid; history
+    Withdrawn     its run was cancelled; not to be paid now
+    Check email   two employees share this email; not counted until fixed
 
-Payroll formulas check B2 = COMPLETE and that the email matches exactly one
-row, so a half-written sync, a missing or a duplicate email shows CHECK DATA
-instead of a silent zero. A second tab keeps one row per run (upserted by Run
-ID) as a history.
+Horilla writes only columns A to N of this tab. Everything goes in one request
+that Google applies whole or not at all, so a claim is never half written.
 
 Configuration lives in the server .env, never in the repository:
     PAYROLL_EXPENSE_SHEET_ID      the sheet's ID (or its full link)
@@ -35,40 +32,38 @@ import json
 import logging
 import os
 import re
+from datetime import date
+from decimal import Decimal
 from urllib.parse import quote
-
-from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
 API = "https://sheets.googleapis.com/v4/spreadsheets"
-TAB = "Horilla Expenses"
-HISTORY_TAB = "Horilla Run History"
-FIRST_DATA_ROW = 10
+TAB = "Portal Claims"
+CLAIM_ID_COLUMN = f"'{TAB}'!A:A"
 TIMEOUT = 20
 HEADERS = [
+    "Claim ID",
     "Company Email",
     "Employee",
     "Employee ID",
-    "Expenses (local)",
-    "Expenses CAD",
-    "Expenses",
-]
-HISTORY_HEADERS = [
-    "Run ID",
-    "Period From",
-    "Period To",
-    "Employees",
-    "Expenses",
-    "Total (local)",
-    "CAD rate",
-    "Total CAD",
+    "Expense Date",
+    "Category",
+    "Vendor",
+    "Work Purpose",
+    "Amount",
+    "Currency",
     "Status",
+    "Payout ID",
+    "Approved On",
     "Paid On",
-    "Reference",
-    "Synced At",
 ]
+STATUS_COLUMN = HEADERS.index("Status")
+APPROVED = "Approved"
+PAID = "Paid"
+WITHDRAWN = "Withdrawn"
+CHECK_EMAIL = "Check email"
 
 
 class SheetSyncError(Exception):
@@ -174,7 +169,7 @@ class SheetClient:
             )
         if response.status_code == 404:
             raise SheetSyncError(
-                "The payroll Google Sheet was not found. Check its ID."
+                "The expense Google Sheet was not found. Check its ID."
             )
         if response.status_code >= 400:
             logger.error(
@@ -183,121 +178,107 @@ class SheetClient:
             raise SheetSyncError("Google Sheets returned an error. Try again.")
         return response.json() if response.content else {}
 
-    def tabs(self):
-        data = self._call("GET", "?fields=sheets.properties.title")
-        return {s["properties"]["title"] for s in data.get("sheets", [])}
-
-    def add_tabs(self, titles):
-        if titles:
-            self._call(
-                "POST",
-                ":batchUpdate",
-                json={
-                    "requests": [
-                        {"addSheet": {"properties": {"title": t}}} for t in titles
-                    ]
-                },
-            )
-
-    def clear(self, cell_range):
-        self._call("POST", f"/values/{quote(cell_range)}:clear", json={})
-
-    def write(self, cell_range, rows):
-        self._call(
-            "PUT",
-            f"/values/{quote(cell_range)}",
-            params={"valueInputOption": "RAW"},
-            json={"values": rows},
+    def tab(self):
+        """The claims tab's id and row count, adding the tab if missing."""
+        data = self._call(
+            "GET", "?fields=sheets.properties(sheetId,title,gridProperties.rowCount)"
         )
+        for sheet in data.get("sheets", []):
+            if sheet["properties"]["title"] == TAB:
+                return sheet["properties"]
+        added = self.update([{"addSheet": {"properties": {"title": TAB}}}])
+        return added["replies"][0]["addSheet"]["properties"]
 
-    def read(self, cell_range):
-        return self._call("GET", f"/values/{quote(cell_range)}").get("values", [])
+    def claim_ids(self):
+        """Column A, top to bottom."""
+        data = self._call("GET", f"/values/{quote(CLAIM_ID_COLUMN)}")
+        return [row[0].strip() if row else "" for row in data.get("values", [])]
+
+    def update(self, requests):
+        return self._call("POST", ":batchUpdate", json={"requests": requests})
 
 
 def _cell(value):
-    """Text as RAW so nothing an employee typed runs as a formula."""
-    if value is None:
-        return ""
-    if isinstance(value, (int, float)):
-        return value
-    return str(value)
-
-
-def write_run(run, rows, client=None):
     """
-    Rewrite the Horilla tab with ``run`` and its ``rows`` (dicts with
-    employee_email, employee_name, employee_badge, total, total_cad, count),
-    upsert the run's history row, and only then mark the tab COMPLETE, so any
-    earlier failure leaves it unreadable to payroll. Raises SheetSyncError.
+    A typed cell. Text is stored as text, so nothing an employee typed runs as
+    a formula; dates and amounts stay real dates and numbers for the Sheet.
+    """
+    if value is None or value == "":
+        return {}
+    if isinstance(value, date):
+        # Sheets counts days from 1899-12-30.
+        return {
+            "userEnteredValue": {"numberValue": (value - date(1899, 12, 30)).days},
+            "userEnteredFormat": {
+                "numberFormat": {"type": "DATE", "pattern": "yyyy-mm-dd"}
+            },
+        }
+    if isinstance(value, (int, Decimal)):
+        return {
+            "userEnteredValue": {"numberValue": float(value)},
+            "userEnteredFormat": {
+                "numberFormat": {"type": "NUMBER", "pattern": "#,##0.00"}
+            },
+        }
+    return {"userEnteredValue": {"stringValue": str(value)}}
+
+
+def write_claims(rows, client=None):
+    """
+    Bring the claims tab to ``rows`` (lists in HEADERS order): known Claim IDs
+    are updated where they are, new ones added below. Raises SheetSyncError.
     """
     client = client or SheetClient()
-    missing = [t for t in (TAB, HISTORY_TAB) if t not in client.tabs()]
-    client.add_tabs(missing)
+    tab = client.tab()
+    ids = client.claim_ids()
+    if ids and ids[0] not in ("", HEADERS[0]):
+        raise SheetSyncError(
+            f"The first row of the {TAB} tab must be its headings. Put it back, "
+            "then try again."
+        )
+    where = {}
+    for index, claim_id in enumerate(ids):
+        if claim_id and claim_id in where:
+            raise SheetSyncError(
+                f"{claim_id} is on the {TAB} tab twice. Delete the extra row, "
+                "then try again."
+            )
+        where[claim_id] = index
 
-    now = timezone.localtime().strftime("%Y-%m-%d %H:%M")
-    status = {"prepared": "READY", "paid": "PAID", "cancelled": "CANCELLED"}[run.status]
-    period = f"{run.period_start:%d %b %Y} – {run.period_end:%d %b %Y}"
+    end = max(len(ids), 1)
+    writes = [(0, HEADERS)]
+    for row in rows:
+        index = where.get(row[0])
+        if index is None:
+            if row[STATUS_COLUMN] == WITHDRAWN:
+                continue  # never reached the Sheet, so nothing to withdraw
+            index, end = end, end + 1
+        writes.append((index, row))
 
-    # Mark the tab as being written first: payroll shows CHECK DATA until the
-    # last step sets COMPLETE, so a sync cut off half way is never read.
-    client.write(f"'{TAB}'!A2:B2", [["Sync status", "SYNCING"]])
-    client.clear(f"'{TAB}'!A{FIRST_DATA_ROW}:F")
-    header = [
-        ["BEVY COMMERCE | Expenses for payroll (written by Horilla, do not edit)", ""],
-        ["Sync status", "SYNCING"],
-        ["Run ID", run.code],
-        ["Expense period", period],
-        ["Run status", status],
-        ["CAD rate", f"1 CAD = {run.cad_rate} local currency"],
-        ["Last synced", now],
-        ["", ""],
-    ]
-    client.write(f"'{TAB}'!A1:B8", header)
-    body = [HEADERS] + [
-        [
-            _cell(r["employee_email"]),
-            _cell(r["employee_name"]),
-            _cell(r["employee_badge"]),
-            r["total"],
-            float(r["total_cad"]),
-            r["count"],
-        ]
-        for r in (rows if run.status != "cancelled" else [])
-    ]
-    client.write(
-        f"'{TAB}'!A{FIRST_DATA_ROW - 1}:F{FIRST_DATA_ROW - 1 + len(body) - 1}", body
-    )
-    _upsert_history(client, run, status, now)
-
-    if run.status == "cancelled":
-        client.write(f"'{TAB}'!A2:B2", [["Sync status", "CANCELLED"]])
-    else:
-        client.write(f"'{TAB}'!A2:B2", [["Sync status", "COMPLETE"]])
-
-
-def _upsert_history(client, run, status, now):
-    existing = client.read(f"'{HISTORY_TAB}'!A:A")
-    if not existing:
-        client.write(f"'{HISTORY_TAB}'!A1:L1", [HISTORY_HEADERS])
-        existing = [HISTORY_HEADERS[:1]]
-    codes = [row[0] if row else "" for row in existing]
-    line = codes.index(run.code) + 1 if run.code in codes else len(codes) + 1
-    client.write(
-        f"'{HISTORY_TAB}'!A{line}:L{line}",
-        [
-            [
-                run.code,
-                run.period_start.isoformat(),
-                run.period_end.isoformat(),
-                run.employee_count,
-                run.expense_count,
-                run.total_amount,
-                float(run.cad_rate),
-                float(run.total_cad),
-                status,
-                run.paid_on.isoformat() if run.paid_on else "",
-                _cell(run.payment_reference),
-                now,
-            ]
-        ],
-    )
+    requests = []
+    have = tab["gridProperties"]["rowCount"]
+    if end > have:
+        requests.append(
+            {
+                "appendDimension": {
+                    "sheetId": tab["sheetId"],
+                    "dimension": "ROWS",
+                    "length": end - have,
+                }
+            }
+        )
+    for index, row in writes:
+        requests.append(
+            {
+                "updateCells": {
+                    "start": {
+                        "sheetId": tab["sheetId"],
+                        "rowIndex": index,
+                        "columnIndex": 0,
+                    },
+                    "rows": [{"values": [_cell(value) for value in row]}],
+                    "fields": "userEnteredValue,userEnteredFormat.numberFormat",
+                }
+            }
+        )
+    client.update(requests)

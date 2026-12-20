@@ -49,6 +49,7 @@ class OverviewTests(TestCase):
             vendor=vendor,
             description="Lunch",
             amount=amount,
+            currency="BDT",
             status=status,
         )
 
@@ -75,12 +76,13 @@ class OverviewTests(TestCase):
     def test_employee_sees_in_payroll_and_paid_amounts(self):
         reserved = self.expense(Expense.APPROVED, amount=300)
         run = PayoutRun.objects.create(
-            period_start=date.today(), period_end=date.today(), cad_rate=1
+            period_start=date.today(), period_end=date.today()
         )
         PayoutRunItem.objects.create(
             run=run,
             expense=reserved,
             amount=300,
+            currency="BDT",
             employee=self.employee,
             employee_name="E",
         )
@@ -90,9 +92,11 @@ class OverviewTests(TestCase):
         )
         self.client.force_login(self.employee_user)
         mine = self.client.get(reverse("people-ops")).context["mine"]
-        self.assertEqual((mine["in_payroll"], mine["in_payroll_total"]), (1, 300))
+        self.assertEqual(
+            (mine["in_payroll"], mine["in_payroll_total"]), (1, [("BDT", 300)])
+        )
         self.assertEqual(mine["approved_waiting"], 0)
-        self.assertEqual(mine["paid_total_90d"], 120)
+        self.assertEqual(mine["paid_total_90d"], [("BDT", 120)])
 
     def test_hr_sees_what_is_waiting(self):
         self.expense(Expense.SUBMITTED, amount=40)
@@ -101,8 +105,10 @@ class OverviewTests(TestCase):
         self.client.force_login(self.hr_user)
         page = self.client.get(reverse("people-ops"))
         hr = page.context["hr"]
-        self.assertEqual((hr["review_count"], hr["review_total"]), (2, 100))
-        self.assertEqual((hr["payroll_count"], hr["payroll_total"]), (1, 500))
+        self.assertEqual((hr["review_count"], hr["review_total"]), (2, [("BDT", 100)]))
+        self.assertEqual(
+            (hr["payroll_count"], hr["payroll_total"]), (1, [("BDT", 500)])
+        )
         self.assertContains(page, reverse("expense-review"))
         self.assertContains(page, reverse("expense-payroll"))
 

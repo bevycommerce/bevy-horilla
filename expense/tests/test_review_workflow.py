@@ -13,7 +13,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from expense.models import Expense, ExpenseProof, ExpenseReview
+from expense.models import Expense, ExpenseCategory, ExpenseProof, ExpenseReview
 from horilla.testkit import make_company, make_employee, make_user
 from notifications.models import Notification
 
@@ -32,6 +32,7 @@ class ExpenseWorkflowBase(TestCase):
     @classmethod
     def setUpTestData(cls):
         company = make_company("Expense Co")
+        cls.category = ExpenseCategory.objects.get(name="Lunch / Meals")
         cls.employee_user = make_user("exp-employee")
         cls.employee = make_employee(
             company=company, email="exp-employee@test.horilla", user=cls.employee_user
@@ -65,6 +66,8 @@ class ExpenseWorkflowBase(TestCase):
             "vendor": "Cafe",
             "description": "Client lunch",
             "amount": "850",
+            "category": self.category.pk,
+            "currency": "BDT",
             "proofs": [receipt()],
         }
         data.update(overrides)
@@ -88,6 +91,8 @@ class ExpenseWorkflowBase(TestCase):
             "vendor": expense.vendor,
             "description": expense.description,
             "amount": str(expense.amount),
+            "category": expense.category_id or self.category.pk,
+            "currency": expense.currency or "BDT",
             "revision": expense.current_revision(),
         }
         data.update(overrides)
@@ -104,7 +109,7 @@ class SubmitTests(ExpenseWorkflowBase):
         self.assertEqual(self.actions(expense), [ExpenseReview.SUBMITTED])
         review = expense.reviews.get()
         self.assertEqual(review.actor, self.employee_user)
-        self.assertEqual(review.snapshot["amount"], 850)
+        self.assertEqual(review.snapshot["amount"], "850.00")
         self.assertEqual(len(review.snapshot["proof_ids"]), 1)
 
     def test_submission_rules_unchanged(self):
@@ -113,9 +118,13 @@ class SubmitTests(ExpenseWorkflowBase):
             "expense_date": date.today().isoformat(),
             "vendor": "Cafe",
             "description": "Lunch",
+            "category": self.category.pk,
+            "currency": "BDT",
         }
+        # more than 2 decimals, and no proof file
         self.client.post(
-            reverse("expense-submit"), {**base, "amount": "12.5", "proofs": [receipt()]}
+            reverse("expense-submit"),
+            {**base, "amount": "12.555", "proofs": [receipt()]},
         )
         self.client.post(reverse("expense-submit"), {**base, "amount": "12"})
         self.assertFalse(Expense.objects.exists())
@@ -186,6 +195,8 @@ class DecisionTests(ExpenseWorkflowBase):
                 "vendor": "Taxi",
                 "description": "Airport",
                 "amount": "40",
+                "category": self.category.pk,
+                "currency": "BDT",
                 "proofs": [receipt()],
             },
         )
@@ -207,6 +218,7 @@ class DecisionTests(ExpenseWorkflowBase):
             vendor="Hotel",
             description="Trip",
             amount=100,
+            currency="BDT",
         )
         self.decide(own, "approve", user=admin)
         own.refresh_from_db()
@@ -260,7 +272,7 @@ class EditAndResubmitTests(ExpenseWorkflowBase):
         )
         rejection = expense.reviews.get(action=ExpenseReview.REJECTED)
         self.assertEqual(rejection.note, "Wrong amount")
-        self.assertEqual(rejection.snapshot["amount"], 850)
+        self.assertEqual(rejection.snapshot["amount"], "850.00")
         # The HR person who rejected it hears it is back.
         self.assertTrue(
             Notification.objects.filter(
@@ -425,7 +437,7 @@ class ReviewSafetyTests(ExpenseWorkflowBase):
         self.decide(expense, "approve")
         expense.refresh_from_db()
         self.assertEqual(expense.status, Expense.APPROVED)
-        self.assertEqual(expense.reviews.last().snapshot["amount"], 900)
+        self.assertEqual(expense.reviews.last().snapshot["amount"], "900.00")
 
     def test_resubmission_notice_goes_to_who_rejected_it(self):
         expense = self.submit()
@@ -470,6 +482,8 @@ class ReviewSafetyTests(ExpenseWorkflowBase):
                         "vendor": "Cafe",
                         "description": "Client lunch",
                         "amount": "850",
+                        "category": self.category.pk,
+                        "currency": "BDT",
                         "proofs": [receipt()],
                     },
                 )

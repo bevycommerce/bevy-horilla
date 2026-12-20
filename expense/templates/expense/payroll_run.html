@@ -3,7 +3,7 @@
 {% block content %}
     {% include "expense/_payroll_styles.html" %}
     <div class="oh-wrapper">
-        <div class="pr-wrap">
+        <div class="xp">
             <div class="pr-head">
                 <div>
                     <h2>{% trans "Payroll run" %} {{ run.code }} {% include "expense/_status_badge.html" with status=run.status label=run.get_status_display %}</h2>
@@ -16,10 +16,9 @@
             </div>
 
             <div class="pr-grid">
-                <div class="pr-stat"><div class="pr-stat-label">{% trans "Employees" %}</div><div class="pr-stat-value">{{ run.employee_count }}</div></div>
-                <div class="pr-stat"><div class="pr-stat-label">{% trans "Expenses" %}</div><div class="pr-stat-value">{{ run.expense_count }}</div></div>
-                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total (local currency)" %}</div><div class="pr-stat-value">{{ run.total_amount }}</div></div>
-                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total CAD" %}</div><div class="pr-stat-value">{{ run.total_cad }}</div><div class="pr-muted">{% blocktrans with rate=run.cad_rate %}at 1 CAD = {{ rate }}{% endblocktrans %}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Employees" %}</div><div class="pr-stat-value">{{ employee_count }}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Expenses" %}</div><div class="pr-stat-value">{{ expense_count }}</div></div>
+                <div class="pr-stat"><div class="pr-stat-label">{% trans "Total, as paid" %}</div><div style="margin-top: 8px">{% include "expense/_totals.html" with totals=totals %}</div><div class="pr-muted" style="margin-top: 6px">{% trans "the Sheet converts to CAD" %}</div></div>
             </div>
 
             {% if run.status == "paid" %}
@@ -34,18 +33,28 @@
                 </div>
             {% endif %}
 
+            {% if new_expenses %}
+                <div class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+                    <div>
+                        <div class="pr-card-title" style="margin-bottom: 6px">{% blocktrans count counter=new_expenses|length %}{{ counter }} more expense approved for this period{% plural %}{{ counter }} more expenses approved for this period{% endblocktrans %}</div>
+                        <div>{% include "expense/_totals.html" with totals=new_totals %}</div>
+                        <div class="pr-muted" style="margin-top: 6px">{% trans "Add them only if payroll has not been sent yet. Otherwise leave them; the next run picks them up." %}</div>
+                    </div>
+                    <form method="post" action="{% url 'expense-payroll-add' run.pk %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="preview_key" value="{{ preview_key }}"><button type="submit" class="pr-btn pr-btn-soft">{% trans "Add to this run" %}</button></form>
+                </div>
+            {% endif %}
+
             {% if run.status != "cancelled" or run.sheet_synced_at %}
                 <div class="pr-card" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
                     <div>
-                        <div class="pr-card-title" style="margin-bottom: 2px">{% trans "Payroll Google Sheet" %}</div>
+                        <div class="pr-card-title" style="margin-bottom: 2px">{% trans "Expense Google Sheet" %}</div>
                         <div class="pr-muted">
                             {% if not sheet.configured %}
                                 {% trans "Not connected yet. Use Download below until it is set up." %}
                             {% elif run.sheet_error %}
-                                <span style="color: #c5221f">{% trans "Last update failed:" %} {{ run.sheet_error }}</span>
+                                <span style="color: var(--xp-bad)">{% trans "Last update failed:" %} {{ run.sheet_error }}</span>
                             {% elif run.sheet_synced_at %}
                                 {% blocktrans with when=run.sheet_synced_at|date:"d M Y H:i" %}Up to date. Last written {{ when }}.{% endblocktrans %}
-                                {% if not can_sync %}{% trans "A newer run now owns the sheet." %}{% endif %}
                             {% else %}
                                 {% trans "Not written yet." %}
                             {% endif %}
@@ -65,7 +74,7 @@
                     <div>
                         <div class="pr-card-title" style="margin-bottom: 2px">{% trans "Download a copy" %}</div>
                         <div class="pr-muted">
-                            {% trans "Excel has two tabs: Payroll_Summary (one row per employee) and Expenses (every expense)." %}
+                            {% trans "Every claim in this run, with the same columns as the Sheet." %}
                             {% if run.downloaded_at %}{% trans "First downloaded" %} {{ run.downloaded_at|date:"d M Y H:i" }}.{% endif %}
                         </div>
                     </div>
@@ -93,7 +102,7 @@
             <div class="pr-card-title">{% trans "Per employee" %}</div>
             <div class="pr-table-box" style="margin-bottom: 18px">
                 <table class="pr-table">
-                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th class="pr-num">{% trans "Local" %}</th><th class="pr-num">{% trans "CAD" %}</th></tr></thead>
+                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th>{% trans "Total" %}</th></tr></thead>
                     <tbody>
                         {% for person in people %}
                             <tr>
@@ -101,11 +110,10 @@
                                 <td data-label="{% trans 'Employee ID' %}">{{ person.employee_badge|default:"-" }}</td>
                                 <td data-label="{% trans 'Company Email' %}">{{ person.employee_email|default:"-" }}</td>
                                 <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ person.count }}</td>
-                                <td class="pr-num" data-label="{% trans 'Local' %}">{{ person.total }}</td>
-                                <td class="pr-num" data-label="{% trans 'CAD' %}">{{ person.total_cad }}</td>
+                                <td data-label="{% trans 'Total' %}"><div>{% include "expense/_totals.html" with totals=person.totals %}</div></td>
                             </tr>
                         {% empty %}
-                            <tr><td colspan="6" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
+                            <tr><td colspan="5" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
@@ -115,14 +123,15 @@
                 <div class="pr-card-title">{% trans "Expenses" %}</div>
                 <div class="pr-table-box" style="margin-bottom: 18px">
                     <table class="pr-table">
-                        <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Expense Date" %}</th><th>{% trans "Vendor / Company" %}</th><th class="pr-num">{% trans "Amount" %}</th><th>{% trans "Approved" %}</th></tr></thead>
+                        <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Claim ID" %}</th><th>{% trans "Expense Date" %}</th><th>{% trans "Vendor / Company" %}</th><th class="pr-num">{% trans "Amount" %}</th><th>{% trans "Approved" %}</th></tr></thead>
                         <tbody>
                             {% for item in items %}
                                 <tr>
                                     <td data-label="{% trans 'Employee' %}">{{ item.employee_name }}</td>
+                                    <td data-label="{% trans 'Claim ID' %}">{{ item.expense.claim_id }}</td>
                                     <td data-label="{% trans 'Expense Date' %}">{{ item.expense.expense_date|date:"d M Y" }}</td>
-                                    <td data-label="{% trans 'Vendor / Company' %}"><a href="{% url 'expense-detail' item.expense_id %}" style="color: #202124; text-decoration: underline">{{ item.expense.vendor }}</a></td>
-                                    <td class="pr-num" data-label="{% trans 'Amount' %}">{{ item.amount }}</td>
+                                    <td data-label="{% trans 'Vendor / Company' %}"><a href="{% url 'expense-detail' item.expense_id %}" style="color: inherit; text-decoration: underline">{{ item.expense.vendor }}</a></td>
+                                    <td class="pr-num" data-label="{% trans 'Amount' %}">{{ item.currency }} {{ item.amount|floatformat:"2g" }}</td>
                                     <td data-label="{% trans 'Approved' %}">{% if item.approval %}{{ item.approval.created_at|date:"d M Y" }} · {{ item.approval.actor_name }}{% else %}-{% endif %}</td>
                                 </tr>
                             {% endfor %}
@@ -133,7 +142,7 @@
 
             {% if run.status == "prepared" %}
                 <details class="pr-card">
-                    <summary style="cursor: pointer; color: #c5221f; font-size: 13px">{% trans "Cancel this run" %}</summary>
+                    <summary style="cursor: pointer; color: var(--xp-bad); font-size: 13px">{% trans "Cancel this run" %}</summary>
                     <form method="post" action="{% url 'expense-payroll-cancel' run.pk %}" hx-boost="false" style="margin-top: 12px">
                         {% csrf_token %}
                         <p class="pr-muted" style="margin-bottom: 8px">{% trans "Its expenses go back to waiting for payroll, so a new run can include them." %}</p>

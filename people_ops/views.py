@@ -9,7 +9,7 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.contrib import messages
-from django.db.models import Count, Min, Sum
+from django.db.models import Count, Min
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -17,8 +17,13 @@ from django.utils.translation import gettext_lazy as _
 from django.views.decorators.http import require_POST
 
 from expense.access import hr_company_scope, within_scope
-from expense.models import Expense, ExpenseReview, PayoutRun
-from expense.payroll import reserved_ids, visible_runs, waiting_for_payroll
+from expense.models import Expense, ExpenseReview, PayoutRun, PayoutRunItem
+from expense.payroll import (
+    reserved_ids,
+    totals_by_currency,
+    visible_runs,
+    waiting_for_payroll,
+)
 from horilla.decorators import login_required
 from people_ops.models import PeopleOpsSettings
 
@@ -55,8 +60,8 @@ def _my_expenses(employee):
         "submitted": mine.filter(status=Expense.SUBMITTED).count(),
         "approved_waiting": approved.exclude(pk__in=in_payroll.values("pk")).count(),
         "in_payroll": in_payroll.count(),
-        "in_payroll_total": in_payroll.aggregate(t=Sum("amount"))["t"] or 0,
-        "paid_total_90d": paid.aggregate(t=Sum("amount"))["t"] or 0,
+        "in_payroll_total": totals_by_currency(in_payroll),
+        "paid_total_90d": totals_by_currency(paid),
     }
 
 
@@ -66,17 +71,13 @@ def _hr_queue(user):
     if scope is not None and not scope:
         return None
     to_review = within_scope(Expense.objects.filter(status=Expense.SUBMITTED), scope)
-    review = to_review.aggregate(
-        count=Count("id"), total=Sum("amount"), oldest=Min("created_at")
-    )
-    waiting = waiting_for_payroll(scope).aggregate(
-        count=Count("id"), total=Sum("amount")
-    )
+    review = to_review.aggregate(count=Count("id"), oldest=Min("created_at"))
+    waiting = waiting_for_payroll(scope)
     runs = visible_runs(scope)
     today = timezone.localdate()
-    paid_this_month = runs.filter(
-        status=PayoutRun.PAID, paid_on__gte=today.replace(day=1)
-    ).aggregate(t=Sum("total_cad"))["t"]
+    paid_this_month = PayoutRunItem.objects.filter(
+        run__in=runs.filter(status=PayoutRun.PAID, paid_on__gte=today.replace(day=1))
+    )
     oldest_days = (
         (today - timezone.localtime(review["oldest"]).date()).days
         if review["oldest"]
@@ -84,12 +85,12 @@ def _hr_queue(user):
     )
     return {
         "review_count": review["count"] or 0,
-        "review_total": review["total"] or 0,
+        "review_total": totals_by_currency(to_review),
         "review_oldest_days": oldest_days,
-        "payroll_count": waiting["count"] or 0,
-        "payroll_total": waiting["total"] or 0,
+        "payroll_count": waiting.count(),
+        "payroll_total": totals_by_currency(waiting),
         "open_runs": list(runs.filter(status=PayoutRun.PREPARED).order_by("id")),
-        "paid_this_month": paid_this_month or 0,
+        "paid_this_month": totals_by_currency(paid_this_month),
     }
 
 

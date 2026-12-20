@@ -1,21 +1,23 @@
 """
 expense/payroll.py
 
-Payroll handoff: HR gathers approved expenses into a payroll run. The run is
-written to the payroll Google Sheet automatically (and can be downloaded),
-and HR marks it paid once salaries are sent. The salary workbook stays outside
-Horilla; only expense totals per company email leave.
+Payroll handoff: HR gathers the approved, unpaid expenses of a period into a
+payroll run. The run's claims are written to the expense Google Sheet in the
+currency they were paid in, and HR marks the run paid once salaries are sent.
+The Sheet converts to CAD and the separate payroll Sheet adds each employee's
+total by company email; salaries and exchange rates stay outside Horilla.
 
-    Approved ──prepare run──► in a run (Ready for payroll) ──mark paid──► Paid
-                                   │
-                                   └──cancel run──► Approved again (free for a later run)
+    Approved ──create run──► in a run (Ready for payroll) ──mark paid──► Paid
+                                  │
+                                  └──cancel run──► Approved again (free for a later run)
 
-Rules (from the People Ops payroll runbook):
-- An expense is in at most one active run (database constraint).
-- One run is open at a time, so the sheet always shows exactly one run.
-- Every employee in a run has one normalised company email (lower case,
-  outer spaces removed); a missing or shared email blocks the run.
-- The CAD rate is entered per run and fixed; paid runs never recalculate.
+Rules:
+- An expense is in at most one active run (database constraint), so it cannot
+  be paid twice. Exporting is not paying: only "Mark as paid" makes it Paid.
+- One run is open at a time.
+- Amounts in different currencies are never added together.
+- Payroll finds people by company email (lower case, outer spaces removed); a
+  missing or shared email blocks the run.
 """
 
 import csv
@@ -24,7 +26,6 @@ import io
 import logging
 from collections import OrderedDict
 from datetime import date, timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
@@ -51,34 +52,6 @@ logger = logging.getLogger(__name__)
 PAYROLL_PERM = "expense.change_expense"
 REFERENCE_MAX = 100
 REASON_MAX = 300
-MAX_RATE = Decimal("1000000")
-CENT = Decimal("0.01")
-
-SUMMARY_HEADERS = [
-    "Run ID",
-    "Employee ID",
-    "Employee",
-    "Company Email",
-    "Period From",
-    "Period To",
-    "Expenses",
-    "Reimbursement (local)",
-    "Reimbursement CAD",
-    "Status",
-]
-CLAIM_HEADERS = [
-    "Run ID",
-    "Expense ID",
-    "Employee ID",
-    "Employee",
-    "Company Email",
-    "Expense Date",
-    "Vendor",
-    "Description",
-    "Amount (local)",
-    "Approved On",
-    "Approved By",
-]
 
 
 def _scope(user):
@@ -91,9 +64,26 @@ def _actor_name(user):
     return (employee.get_full_name() if employee else user.get_username())[:150]
 
 
-def to_cad(amount, rate):
-    """Local-currency amount in CAD at ``rate`` (local per 1 CAD), to the cent."""
-    return (Decimal(amount) / Decimal(rate)).quantize(CENT, rounding=ROUND_HALF_UP)
+def totals_by_currency(queryset):
+    """
+    Amount totals per currency, e.g. [("BDT", 1200.50), ("USD", 20)].
+    Amounts in different currencies are never added together. Expenses
+    recorded before the currency was asked are totalled under "".
+    """
+    return list(
+        queryset.order_by()
+        .values_list("currency")
+        .annotate(total=Sum("amount"))
+        .order_by("currency")
+    )
+
+
+def _sum_by_currency(rows):
+    """The same totals for items already loaded (anything with both fields)."""
+    totals = {}
+    for row in rows:
+        totals[row.currency] = totals.get(row.currency, 0) + row.amount
+    return sorted(totals.items())
 
 
 def normalise_email(value):
@@ -106,12 +96,25 @@ def reserved_ids():
     return PayoutRunItem.objects.filter(active=True).values("expense_id")
 
 
-def waiting_for_payroll(scope):
+def _approved_unpaid(scope):
     """Approved expenses, in ``scope``, that no run has taken yet."""
     return within_scope(
         Expense.objects.filter(status=Expense.APPROVED).exclude(pk__in=reserved_ids()),
         scope,
     )
+
+
+def waiting_for_payroll(scope):
+    """Approved, unpaid expenses in ``scope`` that the next run can take."""
+    return _approved_unpaid(scope).exclude(currency="")
+
+
+def without_currency(scope):
+    """
+    Approved before the currency was asked. The Sheet could not convert them,
+    so they wait until HR sends them back and the employee adds it.
+    """
+    return _approved_unpaid(scope).filter(currency="")
 
 
 def eligible_expenses(scope, period_start, period_end, include_older):
@@ -124,7 +127,7 @@ def eligible_expenses(scope, period_start, period_end, include_older):
     if not include_older:
         expenses = expenses.filter(expense_date__gte=period_start)
     return expenses.select_related(
-        "employee_id", "employee_id__employee_work_info"
+        "category", "employee_id", "employee_id__employee_work_info"
     ).order_by("employee_id__employee_first_name", "expense_date", "id")
 
 
@@ -165,24 +168,6 @@ def _read_period(params):
     return start, end, include_older, errors
 
 
-def _read_rate(value):
-    """A positive CAD rate with up to 4 decimals, or None."""
-    try:
-        rate = Decimal((value or "").strip().replace(",", ""))
-    except InvalidOperation:
-        return None
-    if not rate.is_finite() or rate <= 0 or rate > MAX_RATE:
-        return None
-    if rate != rate.quantize(Decimal("0.0001")):
-        return None
-    return rate
-
-
-def last_rate():
-    run = PayoutRun.objects.exclude(status=PayoutRun.CANCELLED).order_by("-id").first()
-    return run.cad_rate if run else None
-
-
 def _employee_identity(employee):
     return {
         "employee_name": employee.get_full_name()[:300],
@@ -191,44 +176,53 @@ def _employee_identity(employee):
     }
 
 
-def _summarise(rows, rate=None):
-    """
-    One entry per employee: name, badge, email, count, total and (with a
-    rate) the CAD total. ``rows`` are dicts with the employee fields,
-    ``employee_id`` and ``amount``.
-    """
-    people = OrderedDict()
-    for row in rows:
-        person = people.setdefault(
-            row["employee_id"],
-            {
-                "employee_id": row["employee_id"],
-                "employee_name": row["employee_name"],
-                "employee_badge": row["employee_badge"],
-                "employee_email": row["employee_email"],
-                "count": 0,
-                "total": 0,
-            },
+def _new_items(expenses):
+    """Unsaved run items for ``expenses``, with who each one pays as of now."""
+    return [
+        PayoutRunItem(
+            expense=expense,
+            amount=expense.amount,
+            currency=expense.currency,
+            employee=expense.employee_id,
+            **_employee_identity(expense.employee_id),
         )
-        person["count"] += 1
-        person["total"] += row["amount"]
-    for person in people.values():
-        person["total_cad"] = to_cad(person["total"], rate) if rate else None
-    return sorted(people.values(), key=lambda p: p["employee_name"].lower())
+        for expense in expenses
+    ]
+
+
+def _summarise(items):
+    """One entry per employee: name, badge, email and totals per currency."""
+    people = OrderedDict()
+    for item in items:
+        people.setdefault(item.employee_id, []).append(item)
+    return sorted(
+        (
+            {
+                "employee_id": employee_id,
+                "employee_name": theirs[0].employee_name,
+                "employee_badge": theirs[0].employee_badge,
+                "employee_email": theirs[0].employee_email,
+                "count": len(theirs),
+                "totals": _sum_by_currency(theirs),
+            }
+            for employee_id, theirs in people.items()
+        ),
+        key=lambda p: p["employee_name"].lower(),
+    )
 
 
 def _roster():
     """
     Every active employee, whatever company is selected on screen: the payroll
-    sheet is shared, so who is on it must not depend on who is looking.
+    Sheet is shared, so who may clash on an email must not depend on that.
     """
     return Employee.objects.entire().filter(is_active=True).order_by("pk")
 
 
-def _email_owners(roster, people):
-    """email -> {employee id: name}, over the roster and the people being paid."""
+def _email_owners(people):
+    """email -> {employee id: name}, over every active employee and the people being paid."""
     owners = {}
-    for employee in roster.select_related("employee_work_info"):
+    for employee in _roster().select_related("employee_work_info"):
         identity = _employee_identity(employee)
         owners.setdefault(identity["employee_email"], {})[employee.pk] = identity[
             "employee_name"
@@ -246,7 +240,7 @@ def identity_problems(people):
     and those sharing one with any other employee, paid in this run or not.
     Payroll must never guess who is who.
     """
-    owners = _email_owners(_roster(), people)
+    owners = _email_owners(people)
     missing = [p["employee_name"] for p in people if not p["employee_email"]]
     shared = {
         p["employee_email"]: sorted(owners[p["employee_email"]].values())
@@ -258,11 +252,11 @@ def identity_problems(people):
 
 def _preview_key(expenses):
     """
-    A fingerprint of what the preview showed: the expenses, their amounts and
-    the emails payroll will match on. A change to any of them refreshes it.
+    A fingerprint of what HR was shown: the expenses, their amounts and the
+    emails payroll will match on. A change to any of them refreshes the page.
     """
     lines = sorted(
-        f"{e.pk}:{e.amount}:{normalise_email(e.employee_id.get_mail())}"
+        f"{e.pk}:{e.amount}:{e.currency}:{normalise_email(e.employee_id.get_mail())}"
         for e in expenses
     )
     return hashlib.sha256("|".join(lines).encode()).hexdigest()
@@ -304,19 +298,25 @@ def payroll_home(request):
     scope = _scope(request.user)
     waiting = waiting_for_payroll(scope)
     stats = waiting.aggregate(
-        count=Count("id"), total=Sum("amount"), oldest=Min("expense_date")
+        count=Count("id"),
+        people=Count("employee_id", distinct=True),
+        oldest=Min("expense_date"),
     )
     start, end = default_period(scope)
-    runs = list(visible_runs(scope).order_by("-id")[:50])
+    runs = list(visible_runs(scope).prefetch_related("items").order_by("-id")[:50])
+    for run in runs:
+        run.totals = _sum_by_currency(run.items.all())
+        run.employee_count = len({item.employee_id for item in run.items.all()})
     current = open_run()
     return render(
         request,
         "expense/payroll_home.html",
         {
-            "waiting_count": stats["count"] or 0,
-            "waiting_total": stats["total"] or 0,
-            "waiting_oldest": stats["oldest"],
-            "waiting_people": waiting.values("employee_id").distinct().count(),
+            "waiting": stats,
+            "waiting_totals": totals_by_currency(waiting),
+            "no_currency": list(
+                without_currency(scope).select_related("employee_id").order_by("id")
+            ),
             "period_from": start.isoformat(),
             "period_to": end.isoformat(),
             "runs": runs,
@@ -346,25 +346,11 @@ def payroll_prepare(request):
         return _create_run(request, scope, start, end, include_older)
 
     expenses = list(eligible_expenses(scope, start, end, include_older))
-    rows = []
     for expense in expenses:
-        identity = _employee_identity(expense.employee_id)
         expense.is_older = expense.expense_date < start
-        rows.append(
-            {
-                **identity,
-                "employee_id": expense.employee_id_id,
-                "amount": expense.amount,
-            }
-        )
-    people = _summarise(rows)
+    people = _summarise(_new_items(expenses))
     missing, shared = identity_problems(people)
-    later = waiting_for_payroll(scope).filter(expense_date__gt=end).count()
-    older_left_out = (
-        0
-        if include_older
-        else waiting_for_payroll(scope).filter(expense_date__lt=start).count()
-    )
+    waiting = waiting_for_payroll(scope)
     return render(
         request,
         "expense/payroll_prepare.html",
@@ -374,18 +360,59 @@ def payroll_prepare(request):
             "include_older": include_older,
             "expenses": expenses,
             "people": people,
-            "total": sum(e.amount for e in expenses),
+            "totals": _sum_by_currency(expenses),
             "older_count": sum(1 for e in expenses if e.is_older),
             "preview_key": _preview_key(expenses),
-            "later_count": later,
-            "older_left_out": older_left_out,
+            "later_count": waiting.filter(expense_date__gt=end).count(),
+            "older_left_out": (
+                0 if include_older else waiting.filter(expense_date__lt=start).count()
+            ),
             "missing_email": missing,
             "shared_email": shared,
             "open_run": open_run(),
-            "rate": last_rate() or "",
             "sheet": sheet_status(),
         },
     )
+
+
+def _lock_shown_expenses(request, scope, start, end, include_older):
+    """
+    The run items for exactly the expenses HR was shown, with their rows
+    locked; or None, with a message, if the list changed since (an approval, a
+    cancellation, another run, an email) or payroll could not match someone.
+    """
+    expenses = list(
+        eligible_expenses(scope, start, end, include_older).select_for_update(
+            of=("self",)
+        )
+    )
+    if not expenses or _preview_key(expenses) != request.POST.get("preview_key"):
+        messages.warning(
+            request,
+            _(
+                "The expenses waiting for payroll changed since you opened "
+                "this page. Check the updated list, then try again."
+            ),
+        )
+        return None
+    items = _new_items(expenses)
+    missing, shared = identity_problems(_summarise(items))
+    if missing or shared:
+        messages.error(
+            request,
+            _(
+                "Some employees have no email, or share one, so payroll "
+                "could not match them. Fix their profiles first."
+            ),
+        )
+        return None
+    return items
+
+
+def _save_items(run, items):
+    for item in items:
+        item.run = run
+    PayoutRunItem.objects.bulk_create(items)
 
 
 def _create_run(request, scope, start, end, include_older):
@@ -393,13 +420,6 @@ def _create_run(request, scope, start, end, include_older):
         f"{reverse('expense-payroll-prepare')}?from={start.isoformat()}"
         f"&to={end.isoformat()}&older={'1' if include_older else '0'}"
     )
-    rate = _read_rate(request.POST.get("rate"))
-    if rate is None:
-        messages.error(
-            request,
-            _("Enter the CAD rate: how much local currency is 1 CAD (e.g. 88.5)."),
-        )
-        return redirect(back)
     still_open = _(
         "Another payroll run is still open. Mark it paid or cancel it before "
         "preparing the next one."
@@ -409,70 +429,17 @@ def _create_run(request, scope, start, end, include_older):
             if open_run():
                 messages.error(request, still_open)
                 return redirect("expense-payroll")
-            expenses = list(
-                eligible_expenses(scope, start, end, include_older).select_for_update(
-                    of=("self",)
-                )
-            )
-            # Approvals, cancellations or another run since the preview change
-            # what this run would pay: show the new list before taking it.
-            if not expenses or _preview_key(expenses) != request.POST.get(
-                "preview_key"
-            ):
-                messages.warning(
-                    request,
-                    _(
-                        "The expenses waiting for payroll changed since you opened "
-                        "this page. Check the updated list, then create the run."
-                    ),
-                )
-                return redirect(back)
-            items = [
-                PayoutRunItem(
-                    expense=expense,
-                    amount=expense.amount,
-                    employee=expense.employee_id,
-                    **_employee_identity(expense.employee_id),
-                )
-                for expense in expenses
-            ]
-            people = _summarise(
-                [
-                    {
-                        "employee_id": i.employee_id,
-                        "employee_name": i.employee_name,
-                        "employee_badge": i.employee_badge,
-                        "employee_email": i.employee_email,
-                        "amount": i.amount,
-                    }
-                    for i in items
-                ],
-                rate,
-            )
-            missing, shared = identity_problems(people)
-            if missing or shared:
-                messages.error(
-                    request,
-                    _(
-                        "Some employees have no email, or share one, so payroll "
-                        "could not match them. Fix their profiles first."
-                    ),
-                )
+            items = _lock_shown_expenses(request, scope, start, end, include_older)
+            if items is None:
                 return redirect(back)
             run = PayoutRun.objects.create(
                 period_start=start,
                 period_end=end,
-                expense_count=len(items),
-                employee_count=len(people),
-                total_amount=sum(item.amount for item in items),
-                cad_rate=rate,
-                total_cad=sum((p["total_cad"] for p in people), Decimal("0")),
+                include_older=include_older,
                 created_by=request.user,
                 created_by_name=_actor_name(request.user),
             )
-            for item in items:
-                item.run = run
-            PayoutRunItem.objects.bulk_create(items)
+            _save_items(run, items)
     except IntegrityError:
         # Another run was created, or took one of these expenses, just now.
         if open_run():
@@ -488,144 +455,163 @@ def _create_run(request, scope, start, end, include_older):
     return redirect("expense-payroll-run", run_id=run.pk)
 
 
+@login_required
+@permission_required(PAYROLL_PERM)
+@require_POST
+def payroll_add_new(request, run_id):
+    """Add expenses approved since the run was created, then sync again."""
+    _get_run(request, run_id)
+    with transaction.atomic():
+        run = PayoutRun.objects.select_for_update().get(pk=run_id)
+        if run.status != PayoutRun.PREPARED:
+            messages.info(request, _("This run was already closed."))
+            return redirect("expense-payroll-run", run_id=run_id)
+        items = _lock_shown_expenses(
+            request,
+            _scope(request.user),
+            run.period_start,
+            run.period_end,
+            run.include_older,
+        )
+        if items is None:
+            return redirect("expense-payroll-run", run_id=run_id)
+        _save_items(run, items)
+    messages.success(
+        request,
+        _("%(count)s expenses were added to the run.") % {"count": len(items)},
+    )
+    sync_to_sheet(request, run)
+    return redirect("expense-payroll-run", run_id=run_id)
+
+
 def _run_items(run):
     items = list(
         run.items.filter(active=run.status != PayoutRun.CANCELLED)
-        .select_related("expense")
+        .select_related("run", "expense__category")
         .prefetch_related("expense__reviews")
     )
     for item in items:
-        approval = [
-            r for r in item.expense.reviews.all() if r.action == ExpenseReview.APPROVED
-        ]
-        item.approval = approval[-1] if approval else None
+        item.approval = _approval(item)
     return items
 
 
-def _run_people(run, items):
-    return _summarise(
-        [
-            {
-                "employee_id": item.employee_id,
-                "employee_name": item.employee_name,
-                "employee_badge": item.employee_badge,
-                "employee_email": item.employee_email,
-                "amount": item.amount,
-            }
-            for item in items
-        ],
-        run.cad_rate,
-    )
+def _approval(item):
+    """The history entry that approved the expense, or None."""
+    approvals = [
+        r for r in item.expense.reviews.all() if r.action == ExpenseReview.APPROVED
+    ]
+    return approvals[-1] if approvals else None
 
 
-def sheet_rows(people):
+def claim_row(item, status):
+    """One expense as a row of the Sheet and of the download (sheets.HEADERS)."""
+    expense, approval = item.expense, _approval(item)
+    return [
+        expense.claim_id,
+        item.employee_email,
+        item.employee_name,
+        item.employee_badge,
+        expense.expense_date,
+        expense.category.name if expense.category_id else "",
+        expense.vendor,
+        expense.description,
+        item.amount,
+        item.currency,
+        status,
+        item.run.code,
+        timezone.localtime(approval.created_at).date() if approval else None,
+        item.run.paid_on,
+    ]
+
+
+def sheet_rows():
     """
-    The sheet rows: everyone the run pays, plus every other active employee
-    with an email at zero. Payroll then finds every employee, and a missing
-    row really means a problem (shown as CHECK DATA), not "no expenses".
-    An email held by two people is left out so it cannot match.
+    Every claim ever put in a run, once, with its state now: to be paid, paid,
+    or taken out of payroll again. The Sheet is always brought to this, so any
+    sync repairs whatever an earlier one missed.
 
-    Returns the rows and the names of paid people left out for that reason.
+    Also returns the names of people whose email is now shared: their unpaid
+    claims are marked so the Sheet does not pay them to the wrong person.
     """
-    roster = _roster()
-    owners = _email_owners(roster, people)
-    rows, left_out = [], []
-    for person in people:
-        if len(owners[person["employee_email"]]) > 1:
-            left_out.append(person["employee_name"])
-            continue
-        rows.append(
-            {
-                key: person[key]
-                for key in (
-                    "employee_email",
-                    "employee_name",
-                    "employee_badge",
-                    "total",
-                    "total_cad",
-                    "count",
-                )
-            }
-        )
-    paid_ids = [p["employee_id"] for p in people]
-    for employee in roster.exclude(pk__in=paid_ids).select_related(
-        "employee_work_info"
+    latest = {}
+    for item in (
+        PayoutRunItem.objects.select_related("run", "expense__category")
+        .prefetch_related("expense__reviews")
+        .order_by("expense_id", "active", "pk")
     ):
-        identity = _employee_identity(employee)
-        email = identity["employee_email"]
-        if email and len(owners[email]) == 1:
-            rows.append(
-                {**identity, "total": 0, "total_cad": Decimal("0.00"), "count": 0}
-            )
-    return sorted(rows, key=lambda r: r["employee_name"].lower()), left_out
-
-
-def owns_sheet(run):
-    """
-    Whether writing ``run`` to the sheet is still right. A cancelled run may
-    only clear what it published itself; no run may overwrite a newer one.
-    """
-    newer = PayoutRun.objects.filter(pk__gt=run.pk)
-    published = Q(sheet_synced_at__isnull=False)
-    if run.status == PayoutRun.CANCELLED:
-        return bool(run.sheet_synced_at) and not newer.filter(published).exists()
-    return not newer.filter(~Q(status=PayoutRun.CANCELLED) | published).exists()
+        latest[item.expense_id] = item  # the active one, if any, comes last
+    unpaid = [
+        i for i in latest.values() if i.active and i.run.status == PayoutRun.PREPARED
+    ]
+    owners = _email_owners(_summarise(unpaid))
+    rows, unclear = [], set()
+    for item in latest.values():
+        if not item.active:
+            status = sheets.WITHDRAWN
+        elif item.run.status == PayoutRun.PAID:
+            status = sheets.PAID
+        elif len(owners[item.employee_email]) > 1:
+            status = sheets.CHECK_EMAIL
+            unclear.add(item.employee_name)
+        else:
+            status = sheets.APPROVED
+        rows.append(claim_row(item, status))
+    return rows, sorted(unclear)
 
 
 def sync_to_sheet(request, run, quiet=False):
     """
-    Write ``run`` to the payroll Google Sheet and record the outcome on the
-    run. A failure never undoes the run: HR sees the reason and can retry,
-    or download the file instead.
+    Bring the expense Google Sheet up to date and record the outcome on the
+    run. A failure never undoes the run: HR sees the reason and can retry, or
+    download the file instead.
     """
-    if not sheets.is_configured() or not owns_sheet(run):
+    if not sheets.is_configured():
         return False
     # Recorded, and committed, before anything is sent: whatever fails later,
     # payroll may hold these amounts, so a cancel must ask and must clear them.
-    # The error stays until the write is known to have finished.
-    PayoutRun.objects.filter(pk=run.pk).update(
+    # The error stays until the write is known to have finished. An open run
+    # is always part of what is sent, whichever run the sync started from.
+    sent = PayoutRun.objects.filter(Q(pk=run.pk) | Q(status=PayoutRun.PREPARED))
+    sent.update(
         sheet_synced_at=timezone.now(),
         sheet_error="The last update did not finish. Try again.",
     )
+    this = PayoutRun.objects.filter(pk=run.pk)
     with transaction.atomic():
-        # One writer at a time: every sync locks the first run's row, so two
-        # can never interleave. Locking this run's row too makes a cancel or
-        # mark-paid wait, and what is written is read after both locks.
+        # One writer at a time, and the claims are read after the lock, so an
+        # older state can never be written over a newer one.
         PayoutRun.objects.select_for_update().order_by("pk").first()
-        run = PayoutRun.objects.select_for_update().get(pk=run.pk)
-        if not owns_sheet(run):
-            return False
-        rows, left_out = sheet_rows(_run_people(run, _run_items(run)))
-        this = PayoutRun.objects.filter(pk=run.pk)
+        rows, unclear = sheet_rows()
         try:
-            sheets.write_run(run, rows)
+            sheets.write_claims(rows)
         except sheets.SheetSyncError as error:
             this.update(sheet_error=str(error)[:500])
             messages.error(
                 request,
-                _("Could not update the payroll Google Sheet: %(reason)s")
+                _("Could not update the expense Google Sheet: %(reason)s")
                 % {"reason": error},
             )
             return False
         except Exception:
-            logger.exception("Payroll sheet sync failed for run %s", run.pk)
-            this.update(sheet_error="Unexpected error. Try again.")
+            logger.exception("Expense sheet sync failed for run %s", run.pk)
             messages.error(
-                request, _("Could not update the payroll Google Sheet. Try again.")
+                request, _("Could not update the expense Google Sheet. Try again.")
             )
             return False
-        this.update(sheet_synced_at=timezone.now(), sheet_error="")
-    if left_out and run.status != PayoutRun.CANCELLED:
+        # Every claim was written, so earlier failures are repaired too.
+        PayoutRun.objects.exclude(sheet_error="").update(sheet_error="")
+    if unclear:
         messages.warning(
             request,
             _(
-                "These employees now share an email, so payroll will show CHECK "
-                "DATA for them. Fix their profiles and update the sheet: %(names)s"
+                "These employees now share an email, so their claims are marked "
+                "Check email and not counted. Fix their profiles and update the "
+                "sheet: %(names)s"
             )
-            % {"names": ", ".join(left_out)},
+            % {"names": ", ".join(unclear)},
         )
     if not quiet:
-        messages.success(request, _("The payroll Google Sheet is updated."))
+        messages.success(request, _("The expense Google Sheet is updated."))
     return True
 
 
@@ -635,85 +621,60 @@ def payroll_run(request, run_id):
     """One run: who it pays, its expenses, sync, download, mark paid or cancel."""
     run = _get_run(request, run_id)
     items = _run_items(run)
+    new = []
+    if run.status == PayoutRun.PREPARED:
+        new = list(
+            eligible_expenses(
+                _scope(request.user),
+                run.period_start,
+                run.period_end,
+                run.include_older,
+            )
+        )
     return render(
         request,
         "expense/payroll_run.html",
         {
             "run": run,
             "items": items,
-            "people": _run_people(run, items),
+            "people": _summarise(items),
+            "totals": _sum_by_currency(run.items.all()),
+            "expense_count": run.items.count(),
+            "employee_count": run.items.values("employee_id").distinct().count(),
+            "new_expenses": new,
+            "new_totals": _sum_by_currency(new),
+            "preview_key": _preview_key(new),
             "today": timezone.localdate().isoformat(),
             "sheet": sheet_status(),
-            # Only the newest run owns the sheet; an older one is history.
-            "can_sync": owns_sheet(run),
+            "can_sync": _can_sync(run),
         },
     )
+
+
+def _can_sync(run):
+    """A cancelled run that was never sent has nothing to update."""
+    return run.status != PayoutRun.CANCELLED or bool(run.sheet_synced_at)
 
 
 @login_required
 @permission_required(PAYROLL_PERM)
 @require_POST
 def payroll_sync(request, run_id):
-    """Write the run to the payroll Google Sheet again (safe to repeat)."""
+    """Bring the Google Sheet up to date again (safe to repeat)."""
     run = _get_run(request, run_id)
-    if not owns_sheet(run):
-        messages.error(
-            request, _("Only the latest payroll run can be written to the sheet.")
-        )
-    elif not sheets.is_configured():
-        messages.error(request, _("The payroll Google Sheet is not connected yet."))
-    else:
+    if not sheets.is_configured():
+        messages.error(request, _("The expense Google Sheet is not connected yet."))
+    elif _can_sync(run):
         sync_to_sheet(request, run)
     return redirect("expense-payroll-run", run_id=run.pk)
-
-
-def _sheet_rows_for_file(run, items, people):
-    status = "PAID" if run.status == PayoutRun.PAID else "READY"
-    summary = [
-        [
-            run.code,
-            person["employee_badge"],
-            person["employee_name"],
-            person["employee_email"],
-            run.period_start,
-            run.period_end,
-            person["count"],
-            person["total"],
-            float(person["total_cad"]),
-            status,
-        ]
-        for person in people
-    ]
-    claims = [
-        [
-            run.code,
-            item.expense_id,
-            item.employee_badge,
-            item.employee_name,
-            item.employee_email,
-            item.expense.expense_date,
-            item.expense.vendor,
-            item.expense.description,
-            item.amount,
-            (
-                timezone.localtime(item.approval.created_at).date()
-                if item.approval
-                else None
-            ),
-            item.approval.actor_name if item.approval else "",
-        ]
-        for item in items
-    ]
-    return summary, claims
 
 
 @login_required
 @permission_required(PAYROLL_PERM)
 def payroll_export(request, run_id, fmt):
     """
-    The run as a file: one row per employee (and, in the Excel file, a second
-    tab listing every expense). Every text cell is guarded so a vendor name
-    cannot run as a spreadsheet formula.
+    The run as a file, with the same columns as the Sheet. Every text cell is
+    guarded so a vendor name cannot run as a spreadsheet formula.
     """
     if fmt not in ("xlsx", "csv"):
         raise Http404
@@ -721,15 +682,15 @@ def payroll_export(request, run_id, fmt):
     if run.status == PayoutRun.CANCELLED:
         messages.error(request, _("A cancelled run cannot be downloaded."))
         return redirect("expense-payroll-run", run_id=run.pk)
-    items = _run_items(run)
-    summary, claims = _sheet_rows_for_file(run, items, _run_people(run, items))
-    filename = f"{run.code}-payroll"
+    status = sheets.PAID if run.status == PayoutRun.PAID else sheets.APPROVED
+    rows = [claim_row(item, status) for item in _run_items(run)]
+    filename = f"{run.code}-expenses"
 
     if fmt == "csv":
         buffer = io.StringIO()
         writer = csv.writer(buffer)
-        writer.writerow(SUMMARY_HEADERS)
-        for row in summary:
+        writer.writerow(sheets.HEADERS)
+        for row in rows:
             writer.writerow([safe_cell(_plain(value)) for value in row])
         response = HttpResponse(
             "﻿" + buffer.getvalue(), content_type="text/csv; charset=utf-8"
@@ -737,7 +698,7 @@ def payroll_export(request, run_id, fmt):
         response["Content-Disposition"] = f'attachment; filename="{filename}.csv"'
     else:
         response = HttpResponse(
-            _workbook(summary, claims),
+            _workbook(rows),
             content_type=(
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             ),
@@ -766,31 +727,27 @@ def _plain(value):
     return value.isoformat() if isinstance(value, date) else value
 
 
-def _workbook(summary, claims):
+def _workbook(rows):
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
 
     book = Workbook()
-    tabs = [
-        ("Payroll_Summary", SUMMARY_HEADERS, summary),
-        ("Expenses", CLAIM_HEADERS, claims),
-    ]
-    for index, (title, headers, rows) in enumerate(tabs):
-        sheet = book.active if index == 0 else book.create_sheet()
-        sheet.title = title
-        sheet.append(headers)
-        for cell in sheet[1]:
-            cell.font = Font(bold=True)
-            cell.fill = PatternFill("solid", fgColor="F2F2F2")
-        for row in rows:
-            sheet.append([safe_cell(value) for value in row])
-        for column, header in zip(sheet.columns, headers):
-            width = max([len(header)] + [len(str(c.value or "")) for c in column])
-            sheet.column_dimensions[column[0].column_letter].width = min(width + 2, 50)
-            for cell in column[1:]:
-                if isinstance(cell.value, date):
-                    cell.number_format = "yyyy-mm-dd"
-        sheet.freeze_panes = "A2"
+    sheet = book.active
+    sheet.title = "Expenses"
+    sheet.append(sheets.HEADERS)
+    for cell in sheet[1]:
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill("solid", fgColor="F2F2F2")
+    for row in rows:
+        # Only text can hold a formula; amounts and dates stay numbers and dates.
+        sheet.append([safe_cell(v) if isinstance(v, str) else v for v in row])
+    for column, header in zip(sheet.columns, sheets.HEADERS):
+        width = max([len(header)] + [len(str(c.value or "")) for c in column])
+        sheet.column_dimensions[column[0].column_letter].width = min(width + 2, 50)
+        for cell in column[1:]:
+            if isinstance(cell.value, date):
+                cell.number_format = "yyyy-mm-dd"
+    sheet.freeze_panes = "A2"
     output = io.BytesIO()
     book.save(output)
     return output.getvalue()
@@ -863,7 +820,7 @@ def payroll_mark_paid(request, run_id):
                 request.user.employee_get,
                 recipient=user,
                 verb=gettext_noop("Your approved expenses were paid with payroll."),
-                redirect=reverse("expense-log"),
+                redirect=reverse("expense-mine"),
                 icon="checkmark",
             )
     messages.success(
@@ -871,7 +828,7 @@ def payroll_mark_paid(request, run_id):
         _("Run %(code)s is marked paid. %(count)s expenses are now Paid.")
         % {"code": run.code, "count": len(expenses)},
     )
-    # The amounts stay as they were; only the run's status changes in the sheet.
+    # The claims stay on the Sheet as Paid, so they leave the next payout.
     sync_to_sheet(request, run, quiet=True)
     return redirect("expense-payroll-run", run_id=run_id)
 
@@ -918,8 +875,7 @@ def payroll_cancel(request, run_id):
         _("Run %(code)s is cancelled. Its expenses are waiting for payroll again.")
         % {"code": run.code},
     )
-    # Payroll must stop reading the cancelled amounts: the sheet shows
-    # CANCELLED and no rows, so every payroll lookup shows CHECK DATA.
+    # Payroll must stop counting these claims: the Sheet shows them Withdrawn.
     if run.sheet_synced_at and sheets.is_configured():
         if not sync_to_sheet(request, run, quiet=True):
             # Stay on the run, where the error and the retry button are.

@@ -50,7 +50,7 @@
                         <div class="po-tile-value">{{ hr.review_count }}</div>
                         <div class="po-tile-foot">
                             {% if hr.review_count %}
-                                {% trans "Total" %} {{ hr.review_total }}{% if hr.review_oldest_days %} · {% blocktrans count counter=hr.review_oldest_days %}oldest waiting {{ counter }} day{% plural %}oldest waiting {{ counter }} days{% endblocktrans %}{% endif %}
+                                {% include "people_ops/_amounts.html" with totals=hr.review_total %}{% if hr.review_oldest_days %} · {% blocktrans count counter=hr.review_oldest_days %}oldest waiting {{ counter }} day{% plural %}oldest waiting {{ counter }} days{% endblocktrans %}{% endif %}
                             {% else %}{% trans "All caught up" %}{% endif %}
                         </div>
                     </a>
@@ -58,7 +58,7 @@
                         <span class="po-go">{% trans "Prepare" %} →</span>
                         <div class="po-tile-label">{% trans "Approved, waiting for payroll" %}</div>
                         <div class="po-tile-value">{{ hr.payroll_count }}</div>
-                        <div class="po-tile-foot">{% if hr.payroll_count %}{% trans "Total" %} {{ hr.payroll_total }}{% else %}{% trans "Nothing to send" %}{% endif %}</div>
+                        <div class="po-tile-foot">{% if hr.payroll_count %}{% include "people_ops/_amounts.html" with totals=hr.payroll_total %}{% else %}{% trans "Nothing to send" %}{% endif %}</div>
                     </a>
                     <a class="po-tile{% if hr.open_runs %} po-tile-hot{% endif %}" href="{% if hr.open_runs|length == 1 %}{% url 'expense-payroll-run' hr.open_runs.0.pk %}{% else %}{% url 'expense-payroll' %}{% endif %}">
                         <span class="po-go">{% trans "Open" %} →</span>
@@ -67,8 +67,8 @@
                         <div class="po-tile-foot">{% if hr.open_runs %}{% for run in hr.open_runs %}{{ run.code }}{% if not forloop.last %}, {% endif %}{% endfor %}{% else %}{% trans "None open" %}{% endif %}</div>
                     </a>
                     <div class="po-tile">
-                        <div class="po-tile-label" style="padding-right: 0">{% trans "Reimbursed this month (CAD)" %}</div>
-                        <div class="po-tile-value">{{ hr.paid_this_month }}</div>
+                        <div class="po-tile-label" style="padding-right: 0">{% trans "Reimbursed this month" %}</div>
+                        <div class="po-tile-value" style="font-size: 18px; line-height: 1.5">{% if hr.paid_this_month %}{% include "people_ops/_amounts.html" with totals=hr.paid_this_month %}{% else %}0{% endif %}</div>
                         <div class="po-tile-foot">{% trans "payroll runs marked paid" %}</div>
                     </div>
                 </div>
@@ -81,21 +81,21 @@
                         <ul class="po-list">
                             {% for expense in mine.rejected %}
                                 <li>
-                                    <span><strong style="color: #c5221f">{% trans "Needs your fix" %}:</strong> {{ expense.vendor }} · {{ expense.amount }}</span>
+                                    <span><strong style="color: #c5221f">{% trans "Needs your fix" %}:</strong> {{ expense.vendor }} · {{ expense.currency }} {{ expense.amount|floatformat:"2g" }}</span>
                                     <a class="po-link" href="{% url 'expense-edit' expense.pk %}">{% trans "Fix and resubmit" %} →</a>
                                 </li>
                             {% endfor %}
                             {% if mine.submitted %}
-                                <li><span>{% blocktrans count counter=mine.submitted %}{{ counter }} expense is waiting for HR review{% plural %}{{ counter }} expenses are waiting for HR review{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-log' %}">{% trans "See" %} →</a></li>
+                                <li><span>{% blocktrans count counter=mine.submitted %}{{ counter }} expense is waiting for HR review{% plural %}{{ counter }} expenses are waiting for HR review{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-mine' %}">{% trans "See" %} →</a></li>
                             {% endif %}
                             {% if mine.approved_waiting %}
-                                <li><span>{% blocktrans count counter=mine.approved_waiting %}{{ counter }} approved expense will go in the next payroll{% plural %}{{ counter }} approved expenses will go in the next payroll{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-log' %}">{% trans "See" %} →</a></li>
+                                <li><span>{% blocktrans count counter=mine.approved_waiting %}{{ counter }} approved expense will go in the next payroll{% plural %}{{ counter }} approved expenses will go in the next payroll{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-mine' %}">{% trans "See" %} →</a></li>
                             {% endif %}
                             {% if mine.in_payroll %}
-                                <li><span>{% blocktrans with total=mine.in_payroll_total count counter=mine.in_payroll %}{{ counter }} expense ({{ total }}) is in this payroll and will be paid with your salary{% plural %}{{ counter }} expenses ({{ total }}) are in this payroll and will be paid with your salary{% endblocktrans %}</span></li>
+                                <li><span>{% blocktrans count counter=mine.in_payroll %}{{ counter }} expense is in this payroll and will be paid with your salary:{% plural %}{{ counter }} expenses are in this payroll and will be paid with your salary:{% endblocktrans %} <strong>{% include "people_ops/_amounts.html" with totals=mine.in_payroll_total %}</strong></span></li>
                             {% endif %}
                             {% if mine.paid_total_90d %}
-                                <li><span>{% blocktrans with total=mine.paid_total_90d %}{{ total }} reimbursed to you in the last 90 days{% endblocktrans %}</span></li>
+                                <li><span>{% trans "Reimbursed to you in the last 90 days:" %} <strong>{% include "people_ops/_amounts.html" with totals=mine.paid_total_90d %}</strong></span></li>
                             {% endif %}
                         </ul>
                     {% else %}
@@ -107,7 +107,7 @@
             <div class="po-section">{% trans "Quick actions" %}</div>
             <div class="po-actions">
                 <a class="po-action" href="{% url 'expense-submit' %}"><div class="po-action-icon" aria-hidden="true">＋</div><div><strong>{% trans "Submit an expense" %}</strong><span>{% trans "Attach the receipt; HR reviews it" %}</span></div></a>
-                <a class="po-action" href="{% url 'expense-log' %}"><div class="po-action-icon" aria-hidden="true">≡</div><div><strong>{% trans "Expense log" %}</strong><span>{% trans "Status and history of every expense" %}</span></div></a>
+                <a class="po-action" href="{% url 'expense-mine' %}"><div class="po-action-icon" aria-hidden="true">≡</div><div><strong>{% trans "My expenses" %}</strong><span>{% trans "Drafts, status and history of your claims" %}</span></div></a>
                 <a class="po-action" href="{% url 'daily-updates' %}"><div class="po-action-icon" aria-hidden="true">✎</div><div><strong>{% trans "Daily updates" %}</strong><span>{% trans "Start your day and post your update" %}</span></div></a>
                 {% if insurance_url %}
                     <a class="po-action" href="{% url 'people-ops-insurance' %}" target="_blank" rel="noopener"><div class="po-action-icon" aria-hidden="true">♥</div><div><strong>{% trans "Insurance claims" %} ↗</strong><span>{% trans "Submit and track your insurance claims" %}</span></div></a>

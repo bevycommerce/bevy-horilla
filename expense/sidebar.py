@@ -14,6 +14,10 @@ SUBMENUS = [
         "redirect": reverse_lazy("expense-submit"),
     },
     {
+        "menu": _("My Expenses"),
+        "redirect": reverse_lazy("expense-mine"),
+    },
+    {
         "menu": _("Expense Log"),
         "redirect": reverse_lazy("expense-log"),
     },

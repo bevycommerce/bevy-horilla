@@ -14,7 +14,13 @@ class ExpenseConfig(AppConfig):
             settings.APPS.append("expense")
         # Only "Expense" matters there (view = see everyone, change = review
         # and run payroll); the helper tables would only confuse.
-        for model in ("expenseproof", "expensereview", "payoutrun", "payoutrunitem"):
+        for model in (
+            "expensecategory",
+            "expenseproof",
+            "expensereview",
+            "payoutrun",
+            "payoutrunitem",
+        ):
             if model not in settings.NO_PERMISSION_MODALS:
                 settings.NO_PERMISSION_MODALS.append(model)
         super().ready()

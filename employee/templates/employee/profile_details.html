@@ -61,7 +61,7 @@
         {% if summary.can_edit %}
             <a class="bv-details-btn" href="{% url 'employee-view-update' instance.pk %}">{% trans "Edit profile" %}</a>
         {% endif %}
-        <button type="button" class="bv-details-btn bv-details-btn--ghost" aria-controls="{{ view_id }}profileTab"
+        <button type="button" class="bv-details-btn bv-details-btn--ghost" aria-controls="{{ view_id }}profileTab" aria-expanded="{% if request.GET.open_tab %}true{% else %}false{% endif %}"
             onclick="var d=this.closest('.bv-details');var o=d.classList.toggle('bv-open');this.setAttribute('aria-expanded',o);try{sessionStorage.setItem('bvProfileTabs',o?'open':'closed')}catch(e){}">
             <span class="bv-when-closed">{% trans "More details" %}</span>
             <span class="bv-when-open">{% trans "Hide details" %}</span>
@@ -71,7 +71,9 @@
 <script>
     try {
         if (sessionStorage.getItem("bvProfileTabs") === "open") {
-            document.getElementById("bv-details-{{ instance.pk }}").classList.add("bv-open");
+            var bvDetails = document.getElementById("bv-details-{{ instance.pk }}");
+            bvDetails.classList.add("bv-open");
+            bvDetails.querySelector(".bv-details-btn--ghost").setAttribute("aria-expanded", "true");
         }
     } catch (e) {}
 </script>

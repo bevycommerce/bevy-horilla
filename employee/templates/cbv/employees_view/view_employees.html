@@ -70,7 +70,7 @@
 <div hx-get="{% url "employees-nav" %}?{{initial_nav_query|default:request.GET.urlencode}}" hx-trigger="load[this.children.length===0]">
 </div>
 </div>
-<div class="bv-people-intro">
+<div class="bv-people-intro" id="bvPeopleIntro">
   <p>{% trans "Find people by name, email and employment filters." %}</p>
   {% if perms.employee.delete_employee %}
     <a class="bv-people-link" href="{% url 'employee-archived' %}">{% trans "View archives" %}</a>
@@ -289,6 +289,10 @@
         hasEditForm ||
         isEmployeeDetailPath() ||
         isEmployeeEditPath();
+      var intro = document.getElementById("bvPeopleIntro");
+      if (intro) {
+        intro.style.display = hide ? "none" : "";
+      }
       if (hide) {
         nav.style.display = "none";
         var tagRow = nav.querySelector("#filterTagContainerSectionNav");

@@ -28,6 +28,25 @@
         .emp-layout { flex-direction: column !important; }
         .emp-photo-wrap { width: 100% !important; align-items: center !important; }
     }
+    /* Bevy People Operations design (PROFILE-02, 03, 05) */
+    #employee-update-form-root h1 { font-size: 26px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; }
+    #employee-update-form-root h1 + p { font-size: 13.5px; }
+    #employee-update-form-root h3.bg-\[\#f3f3f3\] { background: transparent; font-size: 15px; font-weight: 700; color: #1d2b25; border-bottom: 1px solid #edf1ef; padding: 14px 18px; }
+    #employee-update-form-root .border-\[\#ebebeb\] { border-color: #e3e9e6; border-radius: 14px; }
+    #employee-update-form-root label { font-size: 12.5px; font-weight: 600; color: #1d2b25; margin-bottom: 6px; }
+    #employee-update-form-root .emp-input { min-height: 44px; font-size: 14px; border-radius: 10px; border-color: #d5ddd9; padding-left: 12px; padding-right: 12px; }
+    #employee-update-form-root textarea.emp-input { padding-top: 10px; }
+    #employee-update-form-root .gap-y-2 { row-gap: 16px; }
+    #employee-update-form-root .select2-container .select2-selection--single { height: 44px; border-radius: 10px; border-color: #d5ddd9; }
+    #employee-update-form-root .select2-container .select2-selection--single .select2-selection__rendered { line-height: 42px; font-size: 14px; padding-left: 12px; }
+    #employee-update-form-root .select2-container .select2-selection--single .select2-selection__arrow { height: 42px; }
+    #employee-update-form-root .select2-container .select2-selection--multiple { min-height: 44px; border-radius: 10px; border-color: #d5ddd9; }
+    #employee-update-form-root select.emp-input, #employee-update-form-root select { min-height: 44px; border-radius: 10px; }
+    #employee-update-form-root .emp-step-btn { padding: 8px 16px; font-size: 13px; }
+    #employee-update-form-root button[type="submit"] { padding: 11px 22px; border-radius: 10px; font-size: 14px; font-weight: 600; }
+    .dark #employee-update-form-root h3.bg-\[\#f3f3f3\] { color: #e5ece8; border-bottom-color: #26332d; }
+    .dark #employee-update-form-root label { color: #c7d2cd; }
+    .dark #employee-update-form-root .border-\[\#ebebeb\] { border-color: #2c3a34; }
 </style>
 
 <div id="employee-update-form-root"{% if active_tab %} data-active-tab="{{ active_tab }}"{% endif %}>

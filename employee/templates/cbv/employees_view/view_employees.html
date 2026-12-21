@@ -42,9 +42,39 @@
 
 </style>
 
+<style>
+  /* Bevy People Operations design (PEOPLE-01), this page only */
+  #employeeListNavBar h3 { font-size: 28px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
+  .bv-people-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: -4px 0 14px; }
+  .bv-people-intro p { margin: 0; font-size: 14px; color: #6b7a73; }
+  .bv-people-link { display: inline-flex; align-items: center; border: 1px solid #d5ddd9; border-radius: 10px; padding: 8px 16px; font-size: 13.5px; font-weight: 600; color: #1b5e45 !important; background: #fff; text-decoration: none; }
+  .bv-people-link:hover { border-color: #1b5e45; }
+  #listContainer table thead th { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #6b7a73; }
+  #listContainer table tbody td { padding-top: 12px; padding-bottom: 12px; font-size: 14px; }
+  #listContainer table { border-spacing: 0; }
+  #listContainer table th, #listContainer table td { border: 0 !important; border-bottom: 1px solid #edf1ef !important; border-radius: 0 !important; }
+  #listContainer table tbody tr:hover td { background: #f6f9f7; }
+  #listContainer .oh-btn--danger { background: #fff; color: #c23b3b; border: 1px solid #efd2d2; }
+  #listContainer .oh-btn--danger:hover { background: #c23b3b; color: #fff; }
+  .dark #listContainer table th, .dark #listContainer table td { border-bottom-color: #26332d !important; }
+  .dark #listContainer table tbody tr:hover td { background: #1c2723; }
+  .dark #listContainer .oh-btn--danger { background: transparent; border-color: #5a2d2d; color: #f19a9a; }
+  .bv-status { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 600; background: #eef1f0; color: #55625c; }
+  .bv-status--active { background: #e6f3ec; color: #1b5e45; }
+  .dark .bv-people-link { background: transparent; border-color: #2c3a34; color: #9fd4bb !important; }
+  .dark .bv-status { background: #26332d; color: #c7d2cd; }
+  .dark .bv-status--active { background: #1d3a2e; color: #9fd4bb; }
+</style>
+
 <div id="employeeListNavBar">
 <div hx-get="{% url "employees-nav" %}?{{initial_nav_query|default:request.GET.urlencode}}" hx-trigger="load[this.children.length===0]">
 </div>
+</div>
+<div class="bv-people-intro">
+  <p>{% trans "Find people by name, email and employment filters." %}</p>
+  {% if perms.employee.delete_employee %}
+    <a class="bv-people-link" href="{% url 'employee-archived' %}">{% trans "View archives" %}</a>
+  {% endif %}
 </div>
 {% comment %} my_app/templates/my_app/generic/index.html {% endcomment %}
 

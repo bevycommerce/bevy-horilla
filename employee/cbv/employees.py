@@ -15,6 +15,7 @@ from django.db import transaction
 from django.dispatch import receiver
 from django.urls import reverse, reverse_lazy
 from django.utils.decorators import method_decorator
+from django.utils.html import format_html
 from django.utils.translation import gettext_lazy as _
 
 from accessibility.cbv_decorators import enter_if_accessible
@@ -65,6 +66,20 @@ def toggle_profile_edit_access_url(self):
 
 Employee.profile_edit_accessibility_display = profile_edit_accessibility_display
 Employee.toggle_profile_edit_access_url = toggle_profile_edit_access_url
+
+
+def get_status_col(self):
+    """
+    Active or Archived, for the Status column of the employee list
+    """
+    if self.is_active:
+        return format_html(
+            '<span class="bv-status bv-status--active">{}</span>', _("Active")
+        )
+    return format_html('<span class="bv-status">{}</span>', _("Archived"))
+
+
+Employee.get_status_col = get_status_col
 
 
 @method_decorator(login_required, name="dispatch")
@@ -394,16 +409,17 @@ class EmployeesList(HorillaListView):
         (_("Company"), "employee_work_info__company_id"),
         (_("Date of Joining"), "employee_work_info__date_joining"),
         (_("History"), "get_history_col"),
+        (_("Status"), "get_status_col"),
     ]
 
+    # Bevy People Operations design (PEOPLE-01): name, company email,
+    # department and status. The other columns stay available in the
+    # column picker.
     default_columns = [
         (_("Employee"), "employee_name_with_badge_id", "get_avatar"),
         (_("Email"), "get_email"),
-        (_("Phone"), "phone"),
         (_("Department"), "employee_work_info__department_id"),
-        (_("Shift"), "employee_work_info__shift_id"),
-        (_("Reporting Manager"), "employee_work_info__reporting_manager_id"),
-        (_("Company"), "employee_work_info__company_id"),
+        (_("Status"), "get_status_col"),
     ]
 
     action_method = "employee_actions"

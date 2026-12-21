@@ -28,6 +28,7 @@ from employee.history import (
     get_employee_model_history,
 )
 from employee.models import Employee
+from employee.summary import employee_summary
 from horilla import settings
 from horilla.http.response import HorillaRedirect
 from horilla_views.cbv_methods import login_required, permission_required
@@ -238,6 +239,8 @@ class EmployeeProfileView(HorillaProfileView):
         context["send_mail_url"] = reverse(
             "send-mail-employee", args=[self.kwargs.get("pk")]
         )
+        context.update(employee_summary(context["instance"], self.request.user))
+        context["profile_details_template"] = "employee/profile_details.html"
         return context
 
 

@@ -413,12 +413,13 @@ class EmployeesList(HorillaListView):
     ]
 
     # Bevy People Operations design (PEOPLE-01): name, company email,
-    # department and status. The other columns stay available in the
-    # column picker.
+    # department and status, plus Reporting Manager, which HR uses a lot.
+    # The other columns stay available in the column picker.
     default_columns = [
         (_("Employee"), "employee_name_with_badge_id", "get_avatar"),
         (_("Email"), "get_email"),
         (_("Department"), "employee_work_info__department_id"),
+        (_("Reporting Manager"), "employee_work_info__reporting_manager_id"),
         (_("Status"), "get_status_col"),
     ]
 

@@ -5,6 +5,7 @@ My profile, following the Bevy People Operations design.
 
 from datetime import date
 
+from django.apps import apps
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -38,11 +39,25 @@ def _device_text(devices):
     return ", ".join(names) or None
 
 
-def employee_summary(employee, viewer):
+def can_see_devices(request, employee):
+    """
+    Same rule as the Asset tab on the profile (asset_accessibility):
+    asset viewers, the employee's manager and the employee themself.
+    """
+    if not apps.is_installed("asset"):
+        return False
+    from asset.cbv.accessibility import asset_accessibility
+
+    return asset_accessibility(request, employee)
+
+
+def employee_summary(employee, request):
     """
     Context for employee/profile_details.html. Own profile shows the
-    My profile rows, other employees show the HR view rows.
+    My profile rows, other employees show the HR view rows. The Assigned
+    device row is shown only to people who may open the Asset tab.
     """
+    viewer = request.user
     work = getattr(employee, "employee_work_info", None)
 
     def text(value):
@@ -52,7 +67,8 @@ def employee_summary(employee, viewer):
     position = getattr(position, "job_position", None) or text(position)
 
     is_own = getattr(viewer, "employee_get", None) == employee
-    device = _device_text(outstanding_devices(employee))
+    show_devices = can_see_devices(request, employee)
+    device = _device_text(outstanding_devices(employee)) if show_devices else None
     if is_own:
         rows = [
             (_("Department"), text(getattr(work, "department_id", None))),
@@ -60,15 +76,15 @@ def employee_summary(employee, viewer):
             (_("Reporting manager"), text(getattr(work, "reporting_manager_id", None))),
             (_("Work location"), getattr(work, "location", None) or None),
             (_("Education"), employee.qualification or None),
-            (_("Assigned device"), device),
         ]
     else:
         rows = [
             (_("Department"), text(getattr(work, "department_id", None))),
             (_("Position"), position),
             (_("Employee type"), text(getattr(work, "employee_type_id", None))),
-            (_("Assigned device"), device),
         ]
+    if show_devices:
+        rows.append((_("Assigned device"), device))
     return {
         "summary": {
             "rows": rows,

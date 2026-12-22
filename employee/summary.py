@@ -19,9 +19,13 @@ def bevy_experience(joining_date, today=None):
     today = today or date.today()
     if joining_date > today:
         return _("Starts on %(date)s") % {"date": joining_date.strftime("%d %b %Y")}
-    months = (today.year - joining_date.year) * 12 + today.month - joining_date.month
-    if today.day < joining_date.day:
-        months -= 1
+    return months_text(months_since(joining_date, today))
+
+
+def months_text(months):
+    """Whole months as "5 years 2 months"; None when not set."""
+    if months is None:
+        return None
     years, months = divmod(max(months, 0), 12)
     parts = []
     if years:
@@ -29,6 +33,25 @@ def bevy_experience(joining_date, today=None):
     if months or not years:
         parts.append(ngettext("%(n)d month", "%(n)d months", months) % {"n": months})
     return " ".join(parts)
+
+
+def months_since(joining_date, today=None):
+    """Whole months from the joining date to today (0 before it starts)."""
+    if not joining_date:
+        return 0
+    today = today or date.today()
+    months = (today.year - joining_date.year) * 12 + today.month - joining_date.month
+    if today.day < joining_date.day:
+        months -= 1
+    return max(months, 0)
+
+
+def total_experience(employee, joining_date, today=None):
+    """Experience before Bevy plus time at Bevy; None until the first is set."""
+    previous = getattr(employee, "previous_experience_months", None)
+    if previous is None:
+        return None
+    return months_text(previous + months_since(joining_date, today))
 
 
 def _device_text(devices):
@@ -91,6 +114,11 @@ def employee_summary(employee, request):
             "is_own": is_own,
             "experience": (
                 bevy_experience(getattr(work, "date_joining", None)) if is_own else None
+            ),
+            "total_experience": (
+                total_experience(employee, getattr(work, "date_joining", None))
+                if is_own
+                else None
             ),
             "can_edit": viewer.has_perm("employee.change_employee"),
         }

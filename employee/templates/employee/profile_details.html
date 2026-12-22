@@ -40,7 +40,7 @@
             </div>
             <div class="bv-metric-card">
                 <div class="bv-details-metric-label">{% trans "Total experience" %}</div>
-                <div class="bv-details-metric bv-empty-value">{% trans "Not set" %}</div>
+                <div class="bv-details-metric{% if not summary.total_experience %} bv-empty-value{% endif %}">{{ summary.total_experience|default:_("Not set") }}</div>
             </div>
         </div>
     {% endif %}

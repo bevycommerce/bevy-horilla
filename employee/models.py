@@ -111,6 +111,12 @@ class Employee(models.Model):
     )
     qualification = models.CharField(max_length=50, blank=True, null=True)
     experience = models.IntegerField(null=True, blank=True)
+    # Bevy People Operations design (PROFILE-01, PROFILE-04): experience
+    # before joining Bevy, in whole months. Total experience on My profile
+    # is this plus the time since the joining date.
+    previous_experience_months = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name=_("Experience before Bevy (months)")
+    )
     marital_status = models.CharField(
         max_length=50,
         blank=True,
@@ -553,6 +559,12 @@ class Employee(models.Model):
         )
         badge_id = (f"({self.badge_id})") if self.badge_id is not None else ""
         return f"{self.employee_first_name} {last_name} {badge_id}"
+
+    def previous_experience_text(self):
+        """Experience before Bevy as "3 years 4 months", or None."""
+        from employee.summary import months_text
+
+        return months_text(self.previous_experience_months)
 
     def get_history_col(self):
         """

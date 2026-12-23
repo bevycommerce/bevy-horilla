@@ -1,0 +1,79 @@
+{% load i18n %}
+<style>
+    .emp-profile-card h2 { font-size: 28px; font-weight: 700; letter-spacing: -.01em; }
+    .emp-profile-card .emp-profile-meta-chip { display: none; }
+    .bv-details { margin-top: 20px; border-top: 1px solid #e7ece9; }
+    .bv-details table { margin-top: 8px; }
+    .bv-details table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .bv-details th { text-align: left; padding: 14px 12px 10px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #6b7a73; border-bottom: 1px solid #e7ece9; }
+    .bv-details td { padding: 12px; border-bottom: 1px solid #eef2f0; color: #1d2b25; width: 50%; overflow-wrap: anywhere; }
+    .bv-details tr:last-child td { border-bottom: 0; }
+    .bv-details td.bv-empty-value { color: #a3aea9; }
+    .bv-details-metric-label { font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #6b7a73; }
+    .bv-details-metric { margin-top: 8px; font-size: 26px; font-weight: 700; color: #1d2b25; }
+    .bv-details-metric.bv-empty-value { color: #a3aea9; font-weight: 600; }
+    .bv-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+    .bv-metric-card { border: 1px solid #e7ece9; border-radius: 14px; padding: 18px 22px; }
+    .dark .bv-metric-card { border-color: #2c3a34; }
+    @media (max-width: 760px) { .bv-metrics { grid-template-columns: 1fr; } }
+    .bv-details-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+    .bv-details-btn { display: inline-flex; align-items: center; border-radius: 10px; padding: 10px 18px; font-size: 14px; font-weight: 600; background: #1b5e45; color: #fff !important; text-decoration: none; }
+    .bv-details-btn:hover { background: #154a37; }
+    .bv-details-btn--ghost { background: #fff; color: #1b5e45 !important; border: 1px solid #d5ddd9; cursor: pointer; }
+    .bv-details-btn--ghost:hover { background: #f3f7f5; border-color: #1b5e45; }
+    .bv-details .bv-when-open, .bv-details.bv-open .bv-when-closed { display: none; }
+    .bv-details.bv-open .bv-when-open { display: inline; }
+    /* Design PEOPLE-02 / PROFILE-01: the tabs stay closed until "More details" */
+    div:has(> section .bv-details:not(.bv-open)) > nav,
+    div:has(> section .bv-details:not(.bv-open)) > nav + section { display: none; }
+    .dark .bv-details-btn--ghost { background: transparent; border-color: #2c3a34; color: #9fd4bb !important; }
+    .dark .bv-details, .dark .bv-details th { border-color: #2c3a34; }
+    .dark .bv-details td { color: #e5ece8; border-color: #26332d; }
+    .dark .bv-details-metric { color: #e5ece8; }
+</style>
+<div class="bv-details{% if request.GET.open_tab %} bv-open{% endif %}" id="bv-details-{{ instance.pk }}">
+    {% if summary.is_own %}
+        <div class="bv-metrics">
+            <div class="bv-metric-card">
+                <div class="bv-details-metric-label">{% trans "Bevy experience" %}</div>
+                <div class="bv-details-metric{% if not summary.experience %} bv-empty-value{% endif %}">{{ summary.experience|default:_("Not set") }}</div>
+            </div>
+            <div class="bv-metric-card">
+                <div class="bv-details-metric-label">{% trans "Total experience" %}</div>
+                <div class="bv-details-metric{% if not summary.total_experience %} bv-empty-value{% endif %}">{{ summary.total_experience|default:_("Not set") }}</div>
+            </div>
+        </div>
+    {% endif %}
+    <table>
+        <thead>
+            <tr><th scope="col">{% trans "Field" %}</th><th scope="col">{% trans "Value" %}</th></tr>
+        </thead>
+        <tbody>
+            {% for label, value in summary.rows %}
+                <tr>
+                    <td>{{ label }}</td>
+                    <td{% if not value %} class="bv-empty-value"{% endif %}>{{ value|default:_("Not set") }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <div class="bv-details-actions">
+        {% if summary.can_edit %}
+            <a class="bv-details-btn" href="{% url 'employee-view-update' instance.pk %}">{% trans "Edit profile" %}</a>
+        {% endif %}
+        <button type="button" class="bv-details-btn bv-details-btn--ghost" aria-controls="{{ view_id }}profileTab" aria-expanded="{% if request.GET.open_tab %}true{% else %}false{% endif %}"
+            onclick="var d=this.closest('.bv-details');var o=d.classList.toggle('bv-open');this.setAttribute('aria-expanded',o);try{sessionStorage.setItem('bvProfileTabs',o?'open':'closed')}catch(e){}">
+            <span class="bv-when-closed">{% trans "More details" %}</span>
+            <span class="bv-when-open">{% trans "Hide details" %}</span>
+        </button>
+    </div>
+</div>
+<script>
+    try {
+        if (sessionStorage.getItem("bvProfileTabs") === "open") {
+            var bvDetails = document.getElementById("bv-details-{{ instance.pk }}");
+            bvDetails.classList.add("bv-open");
+            bvDetails.querySelector(".bv-details-btn--ghost").setAttribute("aria-expanded", "true");
+        }
+    } catch (e) {}
+</script>

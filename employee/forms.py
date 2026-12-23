@@ -220,13 +220,27 @@ class EmployeeForm(ModelForm):
             "is_from_onboarding",
             "is_directly_converted",
             "is_active",
+            "previous_experience_months",
         )
         widgets = {
             "dob": TextInput(attrs={"type": "date", "id": "dob"}),
         }
 
+    # Experience before Bevy, entered as years and months and stored as
+    # months. Forms that do not show these two boxes leave the value alone.
+    previous_experience_years = forms.IntegerField(
+        required=False, min_value=0, max_value=60, label=_("Years")
+    )
+    previous_experience_extra_months = forms.IntegerField(
+        required=False, min_value=0, max_value=11, label=_("Months")
+    )
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        months = getattr(self.instance, "previous_experience_months", None)
+        if months is not None:
+            self.initial["previous_experience_years"] = months // 12
+            self.initial["previous_experience_extra_months"] = months % 12
         self.fields["email"].widget.attrs["autocomplete"] = "email"
         self.fields["phone"].widget.attrs["autocomplete"] = "phone"
         self.fields["address"].widget.attrs["autocomplete"] = "address"
@@ -273,6 +287,21 @@ class EmployeeForm(ModelForm):
                 error_message = _("An Employee with this Email already exists")
 
             raise forms.ValidationError({"email": error_message})
+
+    def save(self, commit=True):
+        employee = super().save(commit=False)
+        boxes = ("previous_experience_years", "previous_experience_extra_months")
+        if any(name in self.data for name in boxes):
+            years = self.cleaned_data.get("previous_experience_years")
+            months = self.cleaned_data.get("previous_experience_extra_months")
+            if years is None and months is None:
+                employee.previous_experience_months = None
+            else:
+                employee.previous_experience_months = (years or 0) * 12 + (months or 0)
+        if commit:
+            employee.save()
+            self.save_m2m()
+        return employee
 
     def get_next_badge_id(self):
         """

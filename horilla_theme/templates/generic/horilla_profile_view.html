@@ -391,6 +391,9 @@
                 {% endif %}
             </div>
         </div>
+        {% if profile_details_template %}
+            {% include profile_details_template %}
+        {% endif %}
     </section>
 
     <!-- Tab strip -->

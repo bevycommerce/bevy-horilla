@@ -39,6 +39,14 @@
                                     {% trans "years" %}{% else %}{% trans "Not set" %}{% endif %}
                             </dd>
                         </div>
+                        <div class="flex items-baseline justify-between gap-3 py-2">
+                            <dt class="text-xs font-medium text-color-600">{% trans "Experience before Bevy" %}</dt>
+                            {% with previous=employee.previous_experience_text %}
+                                <dd class="text-right text-sm {% if previous %}font-medium text-dark-500{% else %}italic text-dark-100{% endif %}">
+                                    {{ previous|default:_("Not set") }}
+                                </dd>
+                            {% endwith %}
+                        </div>
                     </dl>
                 </div>
 

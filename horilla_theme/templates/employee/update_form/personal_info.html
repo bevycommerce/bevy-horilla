@@ -127,6 +127,17 @@
                                 {{ form.experience.errors }}
                             </div>
                             <div>
+                                <span class="block text-xs font-medium text-color-600 mb-1" id="label_previous_experience">{% trans "Experience before Bevy (years, months)" %}</span>
+                                <div class="grid grid-cols-2 gap-2" role="group" aria-labelledby="label_previous_experience">
+                                    <label class="sr-only" for="id_previous_experience_years">{% trans "Years" %}</label>
+                                    {{ form.previous_experience_years|add_class:"emp-input w-full h-9 px-3 text-xs border border-secondary-200 rounded-md bg-white text-dark-500"|attr:"placeholder:Years" }}
+                                    <label class="sr-only" for="id_previous_experience_extra_months">{% trans "Months" %}</label>
+                                    {{ form.previous_experience_extra_months|add_class:"emp-input w-full h-9 px-3 text-xs border border-secondary-200 rounded-md bg-white text-dark-500"|attr:"placeholder:Months" }}
+                                </div>
+                                {{ form.previous_experience_years.errors }}
+                                {{ form.previous_experience_extra_months.errors }}
+                            </div>
+                            <div>
                                 <label class="block text-xs font-medium text-color-600 mb-1" for="id_marital_status">{% trans "Marital Status" %}</label>
                                 {{ form.marital_status|add_class:"emp-input w-full h-9 px-3 text-xs border border-secondary-200 rounded-md bg-white text-dark-500 appearance-none" }}
                                 {{ form.marital_status.errors }}

@@ -13,6 +13,7 @@ from urllib.parse import unquote
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.urls import reverse
+from django.utils import timezone
 
 from expense import payroll, sheets
 from expense.models import Expense, ExpenseProof, ExpenseReview, PayoutRun
@@ -398,6 +399,25 @@ class SheetSyncTests(SheetBase):
         run.refresh_from_db()
         self.assertEqual(run.status, PayoutRun.PREPARED)
 
+    def test_an_older_sync_keeps_a_newer_unfinished_marker(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        original = payroll.sheet_rows
+
+        def newer_change_meanwhile():
+            rows = original()
+            # Another sync marks the run after this one has read the claims.
+            PayoutRun.objects.filter(pk=run.pk).update(
+                sheet_synced_at=timezone.now() + timedelta(seconds=5),
+                sheet_error="The last update did not finish. Try again.",
+            )
+            return rows
+
+        with mock.patch.object(payroll, "sheet_rows", newer_change_meanwhile):
+            self.sync(run)
+        run.refresh_from_db()
+        self.assertTrue(run.sheet_error)
+
     def test_a_damaged_tab_is_reported_not_guessed(self):
         self.expense(self.alice, 100)
         run = self.create_run()
@@ -440,6 +460,42 @@ class HoldForLaterTests(SheetBase):
         self.assertEqual(self.sheet.rows()[bobs.claim_id]["Status"], "Approved")
         self.assertEqual(len(self.sheet.rows()), 2)
 
+    def test_a_downloaded_run_asks_before_holding(self):
+        self.expense(self.alice, 100)
+        self.expense(self.bob, 70)
+        run = self.create_run()
+        self.client.get(reverse("expense-payroll-export", args=[run.pk, "csv"]))
+        page = self.hold(run, self.bob)
+        self.assertContains(page, "Confirm payroll will not pay")
+        self.assertEqual(run.items.filter(active=True).count(), 2)
+        page = self.client.post(
+            reverse("expense-payroll-hold", args=[run.pk]),
+            {"employee": self.bob.pk, "confirm": "1"},
+            follow=True,
+        )
+        self.assertEqual(run.items.filter(active=True).count(), 1)
+        # Still said, though the Sheet was updated: the file can't be.
+        self.assertContains(page, "Tell payroll not to pay these from that file")
+        home = self.client.get(reverse("expense-payroll"))
+        self.assertEqual(home.context["runs"][0].expense_count, 1)
+
+    def test_a_changed_work_email_is_not_split_within_a_run(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        type(self.alice.employee_work_info).objects.entire().filter(
+            employee_id=self.alice
+        ).update(email="alice.new@test.horilla")
+        self.expense(self.alice, 30)
+        self.expense(self.bob, 70)
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        response = self.client.post(
+            reverse("expense-payroll-add", args=[run.pk]),
+            {"preview_key": page.context["preview_key"]},
+            follow=True,
+        )
+        self.assertContains(response, "changed after this run was prepared")
+        self.assertEqual(run.items.filter(active=True).count(), 1)
+
     def test_a_run_with_nobody_left_cannot_be_marked_paid(self):
         self.expense(self.alice, 100)
         run = self.create_run()
@@ -479,6 +535,14 @@ class UndoApprovalTests(SheetBase):
         self.assertFalse(run.items.filter(active=True).exists())
         self.assertEqual(self.sheet.rows()[expense.claim_id]["Status"], "Withdrawn")
         self.assertTrue(Notification.objects.filter(recipient=self.alice_user).exists())
+
+    def test_undo_warns_about_a_downloaded_file_even_when_the_sheet_is_updated(self):
+        expense = self.expense(self.alice, 100)
+        run = self.create_run()
+        self.client.get(reverse("expense-payroll-export", args=[run.pk, "csv"]))
+        page = self.undo(expense)
+        self.assertEqual(self.sheet.rows()[expense.claim_id]["Status"], "Withdrawn")
+        self.assertContains(page, "That run was downloaded")
 
     def test_waiting_approval_is_undone_too(self):
         expense = self.expense(self.alice, 100)

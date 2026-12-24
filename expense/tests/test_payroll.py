@@ -340,9 +340,13 @@ class CloseRunTests(PayrollBase):
         self.expense(self.alice, 100)
         run = self.create_run()
         for paid_on in ("", (TODAY + timedelta(days=1)).isoformat()):
-            self.client.post(
-                reverse("expense-payroll-paid", args=[run.pk]), {"paid_on": paid_on}
+            # With the CAD confirmation given, only the date can stop it.
+            response = self.client.post(
+                reverse("expense-payroll-paid", args=[run.pk]),
+                {"paid_on": paid_on, "without_cad": "1"},
+                follow=True,
             )
+            self.assertContains(response, "Enter the date the money was sent")
             run.refresh_from_db()
             self.assertEqual(run.status, PayoutRun.PREPARED)
 

@@ -126,8 +126,8 @@
                                 <td data-label="{% trans 'Total' %}"><div>{% include "expense/_totals.html" with totals=person.totals %}</div></td>
                                 {% if run.cad_paid %}<td class="pr-num" data-label="{% trans 'CAD when paid' %}">{{ person.cad|default:"-" }}</td>{% endif %}
                                 {% if run.status == "prepared" %}<td class="pr-num">
-                                    {% blocktrans with name=person.employee_name asvar confirm_hold %}Take {{ name }}'s expenses out of this run? They wait for a later run, and the Sheet shows them as Withdrawn.{% endblocktrans %}
-                                    <form method="post" action="{% url 'expense-payroll-hold' run.pk %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="employee" value="{{ person.employee_id }}"><button type="submit" class="pr-btn pr-btn-soft" onclick="return confirm('{{ confirm_hold|escapejs }}')">{% trans "Hold for later" %}</button></form>
+                                    {% if run.downloaded_at %}{% blocktrans with name=person.employee_name asvar confirm_hold %}Take {{ name }}'s expenses out of this run? This run was downloaded: confirm payroll will not pay them from that file. They wait for a later run, and the Sheet shows them as Withdrawn.{% endblocktrans %}{% else %}{% blocktrans with name=person.employee_name asvar confirm_hold %}Take {{ name }}'s expenses out of this run? They wait for a later run, and the Sheet shows them as Withdrawn.{% endblocktrans %}{% endif %}
+                                    <form method="post" action="{% url 'expense-payroll-hold' run.pk %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="employee" value="{{ person.employee_id }}">{% if run.downloaded_at %}<input type="hidden" name="confirm" value="1">{% endif %}<button type="submit" class="pr-btn pr-btn-soft" onclick="return confirm('{{ confirm_hold|escapejs }}')">{% trans "Hold for later" %}</button></form>
                                 </td>{% endif %}
                             </tr>
                         {% empty %}

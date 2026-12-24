@@ -9,7 +9,8 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.contrib import messages
-from django.db.models import Count, Min
+from django.db.models import Count, Min, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -48,17 +49,21 @@ def _my_expenses(employee):
     mine = Expense.objects.filter(employee_id=employee)
     approved = mine.filter(status=Expense.APPROVED)
     in_payroll = approved.filter(pk__in=reserved_ids())
+    waiting = approved.exclude(pk__in=in_payroll.values("pk"))
     since = timezone.localdate() - timedelta(days=90)
+    # By the date the money was sent, not the day HR recorded it.
     paid = mine.filter(
         status=Expense.PAID,
-        pk__in=ExpenseReview.objects.filter(
-            action=ExpenseReview.PAID, created_at__date__gte=since
-        ).values("expense_id"),
+        payout_items__active=True,
+        payout_items__run__paid_on__gte=since,
     )
     return {
         "rejected": list(mine.filter(status=Expense.REJECTED).order_by("-id")[:5]),
         "submitted": mine.filter(status=Expense.SUBMITTED).count(),
-        "approved_waiting": approved.exclude(pk__in=in_payroll.values("pk")).count(),
+        "approved_waiting": waiting.exclude(currency="").count(),
+        # Approved before the currency was asked: held out of payroll until
+        # HR send it back and the employee adds it.
+        "needs_currency": waiting.filter(currency="").count(),
         "in_payroll": in_payroll.count(),
         "in_payroll_total": totals_by_currency(in_payroll),
         "paid_total_90d": totals_by_currency(paid),
@@ -71,7 +76,18 @@ def _hr_queue(user):
     if scope is not None and not scope:
         return None
     to_review = within_scope(Expense.objects.filter(status=Expense.SUBMITTED), scope)
-    review = to_review.aggregate(count=Count("id"), oldest=Min("created_at"))
+    # Waiting since it last entered the queue, not since a draft was started.
+    queued = ExpenseReview.objects.filter(
+        expense=OuterRef("pk"),
+        action__in=[
+            ExpenseReview.SUBMITTED,
+            ExpenseReview.RESUBMITTED,
+            ExpenseReview.UNAPPROVED,
+        ],
+    ).order_by("-created_at", "-id")
+    review = to_review.annotate(
+        queued=Coalesce(Subquery(queued.values("created_at")[:1]), "created_at")
+    ).aggregate(count=Count("id"), oldest=Min("queued"))
     waiting = waiting_for_payroll(scope)
     runs = visible_runs(scope)
     today = timezone.localdate()
@@ -137,8 +153,16 @@ def save_settings(request):
         raise Http404
     url = (request.POST.get("insurance_portal_url") or "").strip()
     if url:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or not parts.netloc or len(url) > 200:
+        try:
+            parts = urlsplit(url)
+        except ValueError:  # e.g. an unmatched "[" in the host
+            parts = None
+        if (
+            parts is None
+            or parts.scheme != "https"
+            or not parts.netloc
+            or len(url) > 200
+        ):
             messages.error(
                 request, _("Enter a full https:// link of up to 200 characters.")
             )

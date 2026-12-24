@@ -96,7 +96,7 @@
                                 <td data-label="{% trans 'Run ID' %}"><a href="{% url 'expense-payroll-run' run.pk %}" style="font-weight: 600; color: inherit; text-decoration: underline">{{ run.code }}</a></td>
                                 <td data-label="{% trans 'Period' %}">{{ run.period_start|date:"d M Y" }} – {{ run.period_end|date:"d M Y" }}</td>
                                 <td class="pr-num" data-label="{% trans 'Employees' %}">{{ run.employee_count }}</td>
-                                <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ run.items.all|length }}</td>
+                                <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ run.expense_count }}</td>
                                 <td data-label="{% trans 'Total' %}"><div>{% include "expense/_totals.html" with totals=run.totals %}</div></td>
                                 <td data-label="{% trans 'Status' %}">{% include "expense/_status_badge.html" with status=run.status label=run.get_status_display %}</td>
                                 <td data-label="{% trans 'Created' %}">{{ run.created_at|date:"d M Y" }} · {{ run.created_by_name }}</td>

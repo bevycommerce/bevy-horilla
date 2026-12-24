@@ -77,7 +77,7 @@
             {% if mine %}
                 <div class="po-section">{% trans "Your expenses" %}</div>
                 <div class="po-card">
-                    {% if mine.rejected or mine.submitted or mine.approved_waiting or mine.in_payroll or mine.paid_total_90d %}
+                    {% if mine.rejected or mine.submitted or mine.approved_waiting or mine.needs_currency or mine.in_payroll or mine.paid_total_90d %}
                         <ul class="po-list">
                             {% for expense in mine.rejected %}
                                 <li>
@@ -87,6 +87,9 @@
                             {% endfor %}
                             {% if mine.submitted %}
                                 <li><span>{% blocktrans count counter=mine.submitted %}{{ counter }} expense is waiting for HR review{% plural %}{{ counter }} expenses are waiting for HR review{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-mine' %}">{% trans "See" %} →</a></li>
+                            {% endif %}
+                            {% if mine.needs_currency %}
+                                <li><span>{% blocktrans count counter=mine.needs_currency %}{{ counter }} approved expense has no currency, so it can't be paid yet. HR will send it back for you to add it.{% plural %}{{ counter }} approved expenses have no currency, so they can't be paid yet. HR will send them back for you to add it.{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-mine' %}">{% trans "See" %} →</a></li>
                             {% endif %}
                             {% if mine.approved_waiting %}
                                 <li><span>{% blocktrans count counter=mine.approved_waiting %}{{ counter }} approved expense will go in the next payroll{% plural %}{{ counter }} approved expenses will go in the next payroll{% endblocktrans %}</span><a class="po-link" href="{% url 'expense-mine' %}">{% trans "See" %} →</a></li>

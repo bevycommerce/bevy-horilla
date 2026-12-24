@@ -155,7 +155,7 @@ Approved, not yet paid ──HR undoes the approval, with a note──► Submit
    - You see every claim and each employee's total, per currency.
 2. **Create payroll run.** Its expenses are reserved, so they cannot be paid twice, and are written to the expense Sheet as `Approved`. The Sheet converts them to CAD and the payroll Sheet picks them up.
 3. Check that everyone says `Ready`, then pay salaries as usual from the payroll Sheet. Keep a copy of the final payroll: it is a live view, and step 4 sets its expenses back to zero.
-   - Someone paid on another date? Click **Hold for later** on their row first. Their claims leave this run, show `Withdrawn` on the Sheet, and wait for the next run (they are not offered back to this one).
+   - Someone paid on another date? Click **Hold for later** on their row first. Their claims leave this run, show `Withdrawn` on the Sheet, and wait for the next run (they are not offered back to this one). If the run was downloaded, the confirmation also asks HR to make sure payroll won't pay them from that file.
 4. **Mark as paid**, the same day. Enter the payment date and an optional reference. The claims become `Paid` on the Sheet and drop out of the next payout. Each person's CAD amount is saved with the run. Each employee gets a notification.
    - The run page checks the Sheet first. While anyone shows `CHECK RATE` or `CHECK EMAIL`, is missing from `Portal Summary`, or has no work email, the button is off and the names are listed.
    - If the Sheet can't be read (not connected, the last update failed, or Google did not answer), a warning says so, and HR must tick "Close it without the CAD amounts" to go on.
@@ -164,7 +164,7 @@ Approved, not yet paid ──HR undoes the approval, with a note──► Submit
    - Its claims show `Withdrawn` on the Sheet and go back to waiting.
 
 On the run page you can also:
-- **Add to this run** expenses approved since it was created
+- **Add to this run** expenses approved since it was created. If someone's work email changed since the run was prepared, adding is refused for them: hold them for later so the next run uses the new email.
 - **Update sheet again**, which is safe to repeat
 - **Open sheet**
 - **Download Excel** or **CSV**, with the same columns as the Sheet
@@ -289,7 +289,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 python manage.py test expense people_ops base.tests.test_protected_media_access
 ```
 
-142 tests: expense form, drafts and their privacy, review, payroll runs, mixed currencies, repeated syncs, paid-claim exclusion, claims without a currency, one open run, work-email checks, Mark as paid held on CHECK RATE / CHECK EMAIL or an unreadable Sheet, hold for later, undo approval, a bill the server cannot store, a three-period replay, duplicates, retired routes, People Ops page, and private files. The Sheet is a fake that stores cells like Google would; tests never touch a real one. The summary formulas were also calculated in a separate spreadsheet engine, with made-up rates, for mixed currencies, a missing rate, a shared email and paid claims.
+150 tests: expense form, drafts and their privacy, review, payroll runs, mixed currencies, repeated syncs, paid-claim exclusion, claims without a currency, one open run, work-email checks, Mark as paid held on CHECK RATE / CHECK EMAIL or an unreadable Sheet, hold for later, undo approval, a bill the server cannot store, a three-period replay, duplicates, retired routes, People Ops page, and private files. The Sheet is a fake that stores cells like Google would; tests never touch a real one. The summary formulas were also calculated in a separate spreadsheet engine, with made-up rates, for mixed currencies, a missing rate, a shared email and paid claims.
 
 Also checked in Chrome against a running server with a fake Sheet: the whole flow below, on desktop and phone, and the upgrade and rollback with old expenses in the database.
 

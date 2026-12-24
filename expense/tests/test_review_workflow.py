@@ -9,6 +9,7 @@ import tempfile
 from datetime import date
 from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
@@ -104,6 +105,32 @@ class ExpenseWorkflowBase(TestCase):
 
 
 class SubmitTests(ExpenseWorkflowBase):
+    def test_a_category_that_is_not_a_plain_number_is_a_field_error(self):
+        self.as_user(self.employee_user)
+        for value in ("²", "9" * 30):
+            response = self.client.post(
+                reverse("expense-submit"),
+                {
+                    "expense_date": date.today().isoformat(),
+                    "vendor": "Cafe",
+                    "description": "Client lunch",
+                    "amount": "850",
+                    "category": value,
+                    "currency": "BDT",
+                    "proofs": [receipt()],
+                },
+            )
+            self.assertContains(response, "Choose a category.")
+        self.assertFalse(Expense.objects.exists())
+
+    def test_the_amount_field_keeps_a_dot_in_every_language(self):
+        expense = self.submit(amount="850.50")
+        self.as_user(self.employee_user)
+        # The language switcher's cookie is what picks German here.
+        self.client.cookies[settings.LANGUAGE_COOKIE_NAME] = "de"
+        page = self.client.get(reverse("expense-edit", args=[expense.pk]))
+        self.assertContains(page, 'value="850.50"')
+
     def test_a_bill_the_server_cannot_store_is_reported_on_the_form(self):
         # Staging once had an uploads folder the app could not write to.
         storage = ExpenseProof._meta.get_field("file").storage

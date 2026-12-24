@@ -2,11 +2,12 @@
 The People Ops page: what an employee and HR see, and the insurance link.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from expense.models import Expense, ExpenseReview, PayoutRun, PayoutRunItem
 from horilla.testkit import make_company, make_employee, make_user
@@ -87,8 +88,12 @@ class OverviewTests(TestCase):
             employee_name="E",
         )
         paid = self.expense(Expense.PAID, amount=120)
+        self.pay(paid, date.today() - timedelta(days=89))
+        # Sent 91 days ago, though HR recorded it today: older than 90 days.
+        late = self.expense(Expense.PAID, amount=7)
+        self.pay(late, date.today() - timedelta(days=91))
         ExpenseReview.objects.create(
-            expense=paid, action=ExpenseReview.PAID, snapshot={}
+            expense=late, action=ExpenseReview.PAID, snapshot={}
         )
         self.client.force_login(self.employee_user)
         mine = self.client.get(reverse("people-ops")).context["mine"]
@@ -97,6 +102,42 @@ class OverviewTests(TestCase):
         )
         self.assertEqual(mine["approved_waiting"], 0)
         self.assertEqual(mine["paid_total_90d"], [("BDT", 120)])
+
+    def pay(self, expense, paid_on):
+        run = PayoutRun.objects.create(
+            period_start=paid_on,
+            period_end=paid_on,
+            status=PayoutRun.PAID,
+            paid_on=paid_on,
+        )
+        PayoutRunItem.objects.create(
+            run=run,
+            expense=expense,
+            amount=expense.amount,
+            currency="BDT",
+            employee=self.employee,
+            employee_name="E",
+        )
+
+    def test_approved_without_currency_is_not_promised_to_payroll(self):
+        Expense.objects.filter(pk=self.expense(Expense.APPROVED).pk).update(currency="")
+        self.client.force_login(self.employee_user)
+        page = self.client.get(reverse("people-ops"))
+        mine = page.context["mine"]
+        self.assertEqual((mine["approved_waiting"], mine["needs_currency"]), (0, 1))
+        self.assertContains(page, "has no currency")
+        self.assertNotContains(page, "will go in the next payroll")
+
+    def test_waiting_time_counts_from_submission_not_the_draft(self):
+        expense = self.expense(Expense.SUBMITTED)
+        started = timezone.now() - timedelta(days=23)
+        Expense.objects.filter(pk=expense.pk).update(created_at=started)
+        ExpenseReview.objects.create(
+            expense=expense, action=ExpenseReview.SUBMITTED, snapshot={}
+        )
+        self.client.force_login(self.hr_user)
+        hr = self.client.get(reverse("people-ops")).context["hr"]
+        self.assertEqual(hr["review_oldest_days"], 0)
 
     def test_hr_sees_what_is_waiting(self):
         self.expense(Expense.SUBMITTED, amount=40)
@@ -134,11 +175,18 @@ class OverviewTests(TestCase):
 
     def test_only_https_links_are_saved(self):
         self.client.force_login(self.hr_user)
-        for bad in ("http://example.com", "javascript:alert(1)", "example.com"):
+        for bad in (
+            "http://example.com",
+            "javascript:alert(1)",
+            "example.com",
+            "https://[example.com",
+        ):
             with self.subTest(url=bad):
-                self.client.post(
+                response = self.client.post(
                     reverse("people-ops-settings"), {"insurance_portal_url": bad}
                 )
+                # Refused with the message, not an error page.
+                self.assertEqual(response.status_code, 302)
                 self.assertEqual(PeopleOpsSettings.load().insurance_portal_url, "")
 
     def test_employee_cannot_change_settings(self):

@@ -328,6 +328,7 @@ def payroll_home(request):
         ]
         run.totals = _sum_by_currency(shown)
         run.employee_count = len({item.employee_id for item in shown})
+        run.expense_count = len(shown)
     current = open_run()
     return render(
         request,
@@ -497,6 +498,30 @@ def payroll_add_new(request, run_id):
         )
         if items is None:
             return redirect("expense-payroll-run", run_id=run_id)
+        # Payroll finds a person by one email. Someone whose work email
+        # changed since the run was prepared would be split across two.
+        earlier = dict(
+            run.items.filter(active=True).values_list("employee_id", "employee_email")
+        )
+        changed = sorted(
+            {
+                item.employee_name
+                for item in items
+                if earlier.get(item.employee_id, item.employee_email)
+                != item.employee_email
+            }
+        )
+        if changed:
+            messages.error(
+                request,
+                _(
+                    "The work email of %(names)s changed after this run was "
+                    "prepared. Use Hold for later on them (their claims go to the "
+                    "next run with the new email), then add the others again."
+                )
+                % {"names": ", ".join(changed)},
+            )
+            return redirect("expense-payroll-run", run_id=run_id)
         _save_items(run, items)
     messages.success(
         request,
@@ -609,8 +634,9 @@ def sync_to_sheet(request, run, quiet=False):
     # The error stays until the write is known to have finished. An open run
     # is always part of what is sent, whichever run the sync started from.
     sent = PayoutRun.objects.filter(Q(pk=run.pk) | Q(status=PayoutRun.PREPARED))
+    started = timezone.now()
     sent.update(
-        sheet_synced_at=timezone.now(),
+        sheet_synced_at=started,
         sheet_error="The last update did not finish. Try again.",
     )
     this = PayoutRun.objects.filter(pk=run.pk)
@@ -635,8 +661,12 @@ def sync_to_sheet(request, run, quiet=False):
                 request, _("Could not update the expense Google Sheet. Try again.")
             )
             return False
-        # Every claim was written, so earlier failures are repaired too.
-        PayoutRun.objects.exclude(sheet_error="").update(sheet_error="")
+        # Every claim was written, so earlier failures are repaired too. A
+        # marker set after this sync started belongs to a change this write
+        # may not hold: it stays until that change's own sync finishes.
+        PayoutRun.objects.exclude(sheet_error="").filter(
+            sheet_synced_at__lte=started
+        ).update(sheet_error="")
     if unclear:
         messages.warning(
             request,
@@ -906,6 +936,17 @@ def payroll_hold(request, run_id):
         if run.status != PayoutRun.PREPARED:
             messages.info(request, _("This run was already closed."))
             return redirect("expense-payroll-run", run_id=run_id)
+        # A downloaded file can't be changed: payroll could still pay these
+        # from it, and a later run would pay them again.
+        if run.downloaded_at and request.POST.get("confirm") != "1":
+            messages.error(
+                request,
+                _(
+                    "This run was downloaded. Confirm payroll will not pay these "
+                    "claims from that file before you hold them."
+                ),
+            )
+            return redirect("expense-payroll-run", run_id=run_id)
         theirs = run.items.filter(active=True, employee_id=request.POST.get("employee"))
         name = theirs.values_list("employee_name", flat=True).first()
         count = theirs.update(active=False)
@@ -920,13 +961,13 @@ def payroll_hold(request, run_id):
         )
         % {"name": name, "count": count},
     )
-    if run.handed_off and not sheets.is_configured():
+    if run.sheet_synced_at:
+        sync_to_sheet(request, run, quiet=True)
+    if run.downloaded_at:
         messages.warning(
             request,
             _("This run was downloaded. Tell payroll not to pay these from that file."),
         )
-    if run.sheet_synced_at:
-        sync_to_sheet(request, run, quiet=True)
     return redirect("expense-payroll-run", run_id=run_id)
 
 

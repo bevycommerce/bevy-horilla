@@ -178,10 +178,11 @@ def _read_form(request, existing_proofs=0, need_proof=True):
     errors = {}
 
     category = None
-    if values["category"].isdigit():
-        category = ExpenseCategory.objects.filter(
-            pk=int(values["category"]), is_active=True
-        ).first()
+    # Plain ASCII digits only: "²" passes isdigit() but int() refuses it, and
+    # a huge number would overflow the database id.
+    raw = values["category"]
+    if raw.isascii() and raw.isdigit() and len(raw) <= 9:
+        category = ExpenseCategory.objects.filter(pk=int(raw), is_active=True).first()
     if category is None:
         errors["category"] = _("Choose a category.")
 
@@ -864,7 +865,8 @@ def _undo_approval(request, expense_id, note, back):
         # Payroll must stop counting the claim: the Sheet shows it Withdrawn.
         if run.sheet_synced_at:
             sync_to_sheet(request, run, quiet=True)
-        elif run.downloaded_at:
+        # The Sheet is updated, but a downloaded file still holds the claim.
+        if run.downloaded_at:
             messages.warning(
                 request,
                 _(

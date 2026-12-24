@@ -24,6 +24,11 @@ urlpatterns = [
         name="expense-payroll-export",
     ),
     path(
+        "payroll/<int:run_id>/hold/",
+        payroll.payroll_hold,
+        name="expense-payroll-hold",
+    ),
+    path(
         "payroll/<int:run_id>/add/",
         payroll.payroll_add_new,
         name="expense-payroll-add",

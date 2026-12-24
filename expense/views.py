@@ -22,8 +22,15 @@ from django.utils.translation import gettext_noop
 from django.views.decorators.http import require_POST
 
 from expense.access import hr_company_scope, within_scope
-from expense.models import Expense, ExpenseCategory, ExpenseProof, ExpenseReview
-from expense.payroll import active_payout, totals_by_currency
+from expense.models import (
+    Expense,
+    ExpenseCategory,
+    ExpenseProof,
+    ExpenseReview,
+    PayoutRun,
+    PayoutRunItem,
+)
+from expense.payroll import active_payout, sync_to_sheet, totals_by_currency
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -265,6 +272,12 @@ def _read_form(request, existing_proofs=0, need_proof=True):
     return values, errors, cleaned, files
 
 
+BILL_NOT_SAVED = _(
+    "The bill could not be saved, so nothing was sent. Try again in a few "
+    "minutes. If it keeps failing, tell HR."
+)
+
+
 @contextmanager
 def _atomic_with_proofs():
     """
@@ -330,15 +343,22 @@ def expense_submit(request):
             errors["general"] = _("Your employee profile is missing.")
 
         if not errors:
-            with _atomic_with_proofs() as stored:
-                expense = Expense.objects.create(
-                    employee_id=employee,
-                    status=Expense.DRAFT if draft else Expense.SUBMITTED,
-                    **cleaned,
-                )
-                _save_proofs(expense, files, stored)
-                if not draft:
-                    _log(expense, ExpenseReview.SUBMITTED, request.user)
+            try:
+                with _atomic_with_proofs() as stored:
+                    expense = Expense.objects.create(
+                        employee_id=employee,
+                        status=Expense.DRAFT if draft else Expense.SUBMITTED,
+                        **cleaned,
+                    )
+                    _save_proofs(expense, files, stored)
+                    if not draft:
+                        _log(expense, ExpenseReview.SUBMITTED, request.user)
+            except OSError:
+                # The file storage refused the bill (e.g. a folder the app
+                # cannot write to). Nothing was saved; say so on the form.
+                logger.exception("Could not store an expense bill")
+                errors["general"] = BILL_NOT_SAVED
+        if not errors:
             if draft:
                 messages.success(request, _("Draft saved. Only you can see it."))
             else:
@@ -385,50 +405,56 @@ def expense_edit(request, expense_id):
             request, existing_proofs=expense.proofs.count(), need_proof=not keep_draft
         )
         if not errors:
-            with _atomic_with_proofs() as stored:
-                # Lock the row and check again: HR may have acted meanwhile.
-                locked = Expense.objects.select_for_update().get(pk=expense.pk)
-                if not locked.is_editable:
-                    messages.info(
-                        request, _("This expense was reviewed before your change.")
-                    )
-                    return redirect("expense-detail", expense_id=expense.pk)
-                if str(locked.current_revision()) != request.POST.get("revision"):
-                    # The form was opened before a later edit or a rejection.
-                    # Show the expense as it is now, with any new note.
-                    errors["general"] = _(
-                        "This expense changed while you were editing it. Check "
-                        "it below, then save again. Attach any new files again."
-                    )
-                elif locked.proofs.count() + len(files) > MAX_FILES:
-                    errors["proofs"] = _("You can upload up to 10 files.")
-                else:
-                    was_draft = locked.status == Expense.DRAFT
-                    rejection = (
-                        locked.reviews.filter(action=ExpenseReview.REJECTED).last()
-                        if locked.status == Expense.REJECTED
-                        else None
-                    )
-                    for field, value in cleaned.items():
-                        setattr(locked, field, value)
-                    locked.status = Expense.DRAFT if keep_draft else Expense.SUBMITTED
-                    locked.save()
-                    _save_proofs(locked, files, stored)
-                    # A draft has no review history until it is submitted.
-                    if was_draft and not keep_draft:
-                        _log(locked, ExpenseReview.SUBMITTED, request.user)
-                    elif not was_draft:
-                        _log(
-                            locked,
-                            (
-                                ExpenseReview.RESUBMITTED
-                                if rejection
-                                else ExpenseReview.EDITED
-                            ),
-                            request.user,
+            try:
+                with _atomic_with_proofs() as stored:
+                    # Lock the row and check again: HR may have acted meanwhile.
+                    locked = Expense.objects.select_for_update().get(pk=expense.pk)
+                    if not locked.is_editable:
+                        messages.info(
+                            request, _("This expense was reviewed before your change.")
                         )
-                    if rejection:
-                        _notify_reviewer_of_resubmission(request, locked, rejection)
+                        return redirect("expense-detail", expense_id=expense.pk)
+                    if str(locked.current_revision()) != request.POST.get("revision"):
+                        # The form was opened before a later edit or a rejection.
+                        # Show the expense as it is now, with any new note.
+                        errors["general"] = _(
+                            "This expense changed while you were editing it. Check "
+                            "it below, then save again. Attach any new files again."
+                        )
+                    elif locked.proofs.count() + len(files) > MAX_FILES:
+                        errors["proofs"] = _("You can upload up to 10 files.")
+                    else:
+                        was_draft = locked.status == Expense.DRAFT
+                        rejection = (
+                            locked.reviews.filter(action=ExpenseReview.REJECTED).last()
+                            if locked.status == Expense.REJECTED
+                            else None
+                        )
+                        for field, value in cleaned.items():
+                            setattr(locked, field, value)
+                        locked.status = (
+                            Expense.DRAFT if keep_draft else Expense.SUBMITTED
+                        )
+                        locked.save()
+                        _save_proofs(locked, files, stored)
+                        # A draft has no review history until it is submitted.
+                        if was_draft and not keep_draft:
+                            _log(locked, ExpenseReview.SUBMITTED, request.user)
+                        elif not was_draft:
+                            _log(
+                                locked,
+                                (
+                                    ExpenseReview.RESUBMITTED
+                                    if rejection
+                                    else ExpenseReview.EDITED
+                                ),
+                                request.user,
+                            )
+                        if rejection:
+                            _notify_reviewer_of_resubmission(request, locked, rejection)
+            except OSError:
+                logger.exception("Could not store an expense bill")
+                errors["general"] = BILL_NOT_SAVED
             if not errors:
                 if keep_draft:
                     messages.success(request, _("Draft saved. Only you can see it."))
@@ -557,6 +583,12 @@ def expense_detail(request, expense_id):
             "proofs": list(expense.proofs.all()),
             "reviews": list(expense.reviews.select_related("actor")),
             "can_edit": is_owner and expense.is_editable,
+            "can_undo": (
+                can_review
+                and expense.status == Expense.APPROVED
+                and not expense.approved_without_currency
+                and (not is_owner or request.user.is_superuser)
+            ),
             "can_decide": (
                 can_review
                 and (
@@ -651,6 +683,8 @@ def expense_review(request):
 def expense_decide(request, expense_id):
     """
     HR approves an expense, or rejects it with a note the employee will see.
+    "undo" takes back an approval made by mistake, before it is paid: the
+    expense goes back to review and leaves any open payroll run.
     """
     decision = request.POST.get("decision")
     note = (request.POST.get("note") or "").replace("\r\n", "\n").strip()
@@ -661,12 +695,17 @@ def expense_decide(request, expense_id):
         else redirect("expense-detail", expense_id=expense_id)
     )
 
-    if decision not in ("approve", "reject"):
+    if decision not in ("approve", "reject", "undo"):
         messages.error(request, _("Choose approve or reject."))
         return back
     if decision == "reject" and not note:
         messages.error(request, _("Write a note so the employee knows what to fix."))
         return redirect("expense-detail", expense_id=expense_id)
+    if decision == "undo" and not note:
+        messages.error(request, _("Write why the approval is undone."))
+        return redirect("expense-detail", expense_id=expense_id)
+    if decision == "undo" and len(note) <= REVIEW_NOTE_MAX:
+        return _undo_approval(request, expense_id, note, back)
     if len(note) > REVIEW_NOTE_MAX:
         messages.error(request, _("Keep the note to 500 characters or fewer."))
         return redirect("expense-detail", expense_id=expense_id)
@@ -737,6 +776,102 @@ def expense_decide(request, expense_id):
         request, _("Expense approved.") if approved else _("Expense rejected.")
     )
     return back
+
+
+def _undo_approval(request, expense_id, note, back):
+    """
+    Take back an approval made by mistake: the expense goes back to review and
+    leaves any open payroll run. A paid expense stays paid.
+    """
+
+    def open_run_id():
+        return (
+            PayoutRunItem.objects.filter(
+                expense_id=expense_id, active=True, run__status=PayoutRun.PREPARED
+            )
+            .values_list("run_id", flat=True)
+            .first()
+        )
+
+    seen = open_run_id()
+    with transaction.atomic():
+        # The run is locked before the expense, in the order Mark as paid
+        # locks them, so the two wait for each other instead of deadlocking.
+        run = (
+            PayoutRun.objects.select_for_update()
+            .filter(pk=seen, status=PayoutRun.PREPARED)
+            .first()
+            if seen
+            else None
+        )
+        expense = (
+            Expense.objects.select_for_update()
+            .select_related("employee_id")
+            .filter(pk=expense_id)
+            .first()
+        )
+        if expense is None or not _can_review(request.user, expense):
+            raise Http404
+        if expense.status != Expense.APPROVED or expense.approved_without_currency:
+            messages.info(
+                request,
+                (
+                    _("This expense is already paid, so its approval stays.")
+                    if expense.status == Expense.PAID
+                    else _("This expense is not approved.")
+                ),
+            )
+            return back
+        if str(expense.current_revision()) != request.POST.get("revision"):
+            messages.warning(
+                request,
+                _("This expense changed since you opened it. Check it, then decide."),
+            )
+            return redirect("expense-detail", expense_id=expense_id)
+        if (
+            expense.employee_id == _get_employee(request)
+            and not request.user.is_superuser
+        ):
+            messages.error(request, _("Someone else must review your own expense."))
+            return back
+        if open_run_id() != (run.pk if run else None):
+            messages.warning(
+                request, _("Payroll changed this expense just now. Try again.")
+            )
+            return redirect("expense-detail", expense_id=expense_id)
+        if run is not None:
+            run.items.filter(expense=expense, active=True).update(active=False)
+        expense.status = Expense.SUBMITTED
+        expense.save(update_fields=["status"])
+        _log(expense, ExpenseReview.UNAPPROVED, request.user, note)
+        recipient = expense.employee_id.employee_user_id
+        if recipient is not None:
+            notify.send(
+                request.user.employee_get,
+                recipient=recipient,
+                verb=gettext_noop(
+                    "HR took back the approval of your expense to check it again."
+                ),
+                redirect=reverse("expense-detail", args=[expense.pk]),
+                icon="information",
+            )
+    messages.success(request, _("Approval undone. The expense is back in review."))
+    if run is not None:
+        messages.info(
+            request,
+            _("It was taken out of payroll run %(code)s.") % {"code": run.code},
+        )
+        # Payroll must stop counting the claim: the Sheet shows it Withdrawn.
+        if run.sheet_synced_at:
+            sync_to_sheet(request, run, quiet=True)
+        elif run.downloaded_at:
+            messages.warning(
+                request,
+                _(
+                    "That run was downloaded. Tell payroll not to pay it from that file."
+                ),
+            )
+    return redirect("expense-detail", expense_id=expense_id)
 
 
 @login_required

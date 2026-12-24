@@ -16,8 +16,10 @@ Rules:
   be paid twice. Exporting is not paying: only "Mark as paid" makes it Paid.
 - One run is open at a time.
 - Amounts in different currencies are never added together.
-- Payroll finds people by company email (lower case, outer spaces removed); a
-  missing or shared email blocks the run.
+- Payroll finds people by work email (lower case, outer spaces removed); a
+  missing or shared one blocks the run. The personal email is never used.
+- A run is marked paid only when the Sheet shows every person in it as Ready,
+  or HR confirm closing it without the CAD record when the Sheet can't be read.
 """
 
 import csv
@@ -92,6 +94,15 @@ def normalise_email(value):
     return (value or "").strip().lower()
 
 
+def work_email(employee):
+    """
+    The work email payroll matches on. Never the personal one: the payroll
+    Sheet lists people by work email, so a fallback would not be found there.
+    """
+    info = getattr(employee, "employee_work_info", None)
+    return normalise_email(getattr(info, "email", None))
+
+
 def reserved_ids():
     """Ids of expenses held by a run that is ready or paid."""
     return PayoutRunItem.objects.filter(active=True).values("expense_id")
@@ -118,15 +129,18 @@ def without_currency(scope):
     return _approved_unpaid(scope).filter(currency="")
 
 
-def eligible_expenses(scope, period_start, period_end, include_older):
+def eligible_expenses(scope, period_start, period_end, include_older, run=None):
     """
     The expenses a run for this period takes: approved, not in another run,
     dated up to the period end. Older ones (dated before the period) are
     included unless HR leaves them out, so a late approval is never lost.
+    For an open ``run``, those HR took out of it are left for a later run.
     """
     expenses = waiting_for_payroll(scope).filter(expense_date__lte=period_end)
     if not include_older:
         expenses = expenses.filter(expense_date__gte=period_start)
+    if run is not None:
+        expenses = expenses.exclude(payout_items__run=run)
     return expenses.select_related(
         "category", "employee_id", "employee_id__employee_work_info"
     ).order_by("employee_id__employee_first_name", "expense_date", "id")
@@ -173,7 +187,7 @@ def _employee_identity(employee):
     return {
         "employee_name": employee.get_full_name()[:300],
         "employee_badge": (employee.badge_id or "")[:50],
-        "employee_email": normalise_email(employee.get_mail())[:254],
+        "employee_email": work_email(employee)[:254],
     }
 
 
@@ -257,8 +271,7 @@ def _preview_key(expenses):
     emails payroll will match on. A change to any of them refreshes the page.
     """
     lines = sorted(
-        f"{e.pk}:{e.amount}:{e.currency}:{normalise_email(e.employee_id.get_mail())}"
-        for e in expenses
+        f"{e.pk}:{e.amount}:{e.currency}:{work_email(e.employee_id)}" for e in expenses
     )
     return hashlib.sha256("|".join(lines).encode()).hexdigest()
 
@@ -306,8 +319,15 @@ def payroll_home(request):
     start, end = default_period(scope)
     runs = list(visible_runs(scope).prefetch_related("items").order_by("-id")[:50])
     for run in runs:
-        run.totals = _sum_by_currency(run.items.all())
-        run.employee_count = len({item.employee_id for item in run.items.all()})
+        # A run counts what it pays: not the claims held or taken out of it.
+        # A cancelled run shows what it held.
+        shown = [
+            item
+            for item in run.items.all()
+            if item.active or run.status == PayoutRun.CANCELLED
+        ]
+        run.totals = _sum_by_currency(shown)
+        run.employee_count = len({item.employee_id for item in shown})
     current = open_run()
     return render(
         request,
@@ -376,14 +396,14 @@ def payroll_prepare(request):
     )
 
 
-def _lock_shown_expenses(request, scope, start, end, include_older):
+def _lock_shown_expenses(request, scope, start, end, include_older, run=None):
     """
     The run items for exactly the expenses HR was shown, with their rows
     locked; or None, with a message, if the list changed since (an approval, a
     cancellation, another run, an email) or payroll could not match someone.
     """
     expenses = list(
-        eligible_expenses(scope, start, end, include_older).select_for_update(
+        eligible_expenses(scope, start, end, include_older, run).select_for_update(
             of=("self",)
         )
     )
@@ -402,7 +422,7 @@ def _lock_shown_expenses(request, scope, start, end, include_older):
         messages.error(
             request,
             _(
-                "Some employees have no email, or share one, so payroll "
+                "Some employees have no work email, or share one, so payroll "
                 "could not match them. Fix their profiles first."
             ),
         )
@@ -473,6 +493,7 @@ def payroll_add_new(request, run_id):
             run.period_start,
             run.period_end,
             run.include_older,
+            run,
         )
         if items is None:
             return redirect("expense-payroll-run", run_id=run_id)
@@ -640,6 +661,7 @@ def payroll_run(request, run_id):
     people = _summarise(items)
     for person in people:
         person["cad"] = run.cad_paid.get(person["employee_email"])
+    checks = paid_checks(run, items) if run.status == PayoutRun.PREPARED else None
     new = []
     if run.status == PayoutRun.PREPARED:
         new = list(
@@ -648,6 +670,7 @@ def payroll_run(request, run_id):
                 run.period_start,
                 run.period_end,
                 run.include_older,
+                run,
             )
         )
     return render(
@@ -663,16 +686,32 @@ def payroll_run(request, run_id):
                 if people and all(person["cad"] for person in people)
                 else None
             ),
-            "totals": _sum_by_currency(run.items.all()),
-            "expense_count": run.items.count(),
-            "employee_count": run.items.values("employee_id").distinct().count(),
+            "totals": _sum_by_currency(items),
+            "expense_count": len(items),
+            "employee_count": len(people),
             "new_expenses": new,
             "new_totals": _sum_by_currency(new),
             "preview_key": _preview_key(new),
             "today": timezone.localdate().isoformat(),
             "sheet": sheet_status(),
             "can_sync": _can_sync(run),
+            "checks": checks,
+            "held": _held_people(run),
         },
+    )
+
+
+def _held_people(run):
+    """Names of people HR took out of this open run, for a later one."""
+    if run.status != PayoutRun.PREPARED:
+        return []
+    paid_here = run.items.filter(active=True).values("employee_id")
+    return sorted(
+        set(
+            run.items.filter(active=False, expense__status=Expense.APPROVED)
+            .exclude(employee_id__in=paid_here)
+            .values_list("employee_name", flat=True)
+        )
     )
 
 
@@ -778,21 +817,117 @@ def _workbook(rows):
     return output.getvalue()
 
 
-def _cad_on_sheet(run):
+def paid_checks(run, items=None):
     """
-    What the Sheet shows in CAD for each person in the run, to keep with it.
-    Never stops a run from being marked paid: without a usable Sheet, it is
-    simply not recorded.
+    What stands between this run and Mark as paid.
+
+    - ``problems``: reasons it must not be marked paid now (a shared or
+      missing email, CHECK RATE or CHECK EMAIL on the Sheet, someone missing
+      from the Sheet). Each one names the people.
+    - ``unreadable``: why the CAD amounts can't be read from the Sheet. HR may
+      still close the run, after confirming they keep the record themselves.
+    - ``cad``: {email: CAD total} as the Sheet shows it now.
     """
-    if not sheets.is_configured() or not run.sheet_synced_at or run.sheet_error:
-        return {}
-    try:
-        totals = sheets.read_cad_totals()
-    except Exception:
-        logger.exception("Could not read the CAD totals of run %s", run.pk)
-        return {}
-    emails = set(run.items.filter(active=True).values_list("employee_email", flat=True))
-    return {email: total for email, total in totals.items() if email in emails}
+    if items is None:
+        items = list(run.items.filter(active=True))
+    people = _summarise(items)
+    problems, cad, unreadable = [], {}, ""
+    if not people:
+        problems.append(_("This run holds no expenses. Cancel it instead."))
+        return {"problems": problems, "unreadable": unreadable, "cad": cad}
+    missing, shared = identity_problems(people)
+    if missing:
+        problems.append(
+            _("No work email: %(names)s. Add it to their profile.")
+            % {"names": ", ".join(missing)}
+        )
+    for email, names in shared.items():
+        problems.append(
+            _("%(names)s share the work email %(email)s. Fix their profiles.")
+            % {"names": ", ".join(names), "email": email}
+        )
+
+    if not sheets.is_configured():
+        unreadable = _("The expense Google Sheet is not connected.")
+    elif not run.sheet_synced_at:
+        unreadable = _("This run was never sent to the Sheet.")
+    elif run.sheet_error:
+        unreadable = _("The last Sheet update did not finish. Update the sheet again.")
+    else:
+        try:
+            summary = sheets.read_summary()
+        except Exception:
+            logger.exception("Could not read the Sheet summary for run %s", run.pk)
+            summary = None
+            unreadable = _("Google did not answer when the CAD totals were read.")
+        if summary is not None:
+            by_check = {}
+            for person in people:
+                email = person["employee_email"]
+                total, check = summary.get(email, (None, ""))
+                if total is not None:
+                    cad[email] = total
+                elif email:
+                    by_check.setdefault(check, []).append(person["employee_name"])
+            for check, names in sorted(by_check.items()):
+                names = ", ".join(names)
+                if check == sheets.CHECK_RATE:
+                    message = _(
+                        "CHECK RATE for %(names)s: Google has no exchange rate for "
+                        "one of their currencies right now. Wait, then reload."
+                    )
+                elif check == sheets.CHECK_EMAIL.upper():
+                    message = _(
+                        "CHECK EMAIL for %(names)s: their work email is shared. "
+                        "Fix their profiles, then update the sheet."
+                    )
+                elif not check:
+                    message = _(
+                        "%(names)s not on the Sheet summary yet. Update the sheet again."
+                    )
+                else:
+                    message = _("%(names)s: the Sheet shows %(check)s.")
+                problems.append(message % {"names": names, "check": check})
+    return {"problems": problems, "unreadable": unreadable, "cad": cad}
+
+
+@login_required
+@permission_required(PAYROLL_PERM)
+@require_POST
+def payroll_hold(request, run_id):
+    """
+    Take one person's expenses out of an open run: they are paid on another
+    date, with a later run. Their claims go back to waiting for payroll and
+    show Withdrawn on the Sheet until a run takes them again.
+    """
+    _get_run(request, run_id)
+    with transaction.atomic():
+        run = PayoutRun.objects.select_for_update().get(pk=run_id)
+        if run.status != PayoutRun.PREPARED:
+            messages.info(request, _("This run was already closed."))
+            return redirect("expense-payroll-run", run_id=run_id)
+        theirs = run.items.filter(active=True, employee_id=request.POST.get("employee"))
+        name = theirs.values_list("employee_name", flat=True).first()
+        count = theirs.update(active=False)
+    if not count:
+        messages.info(request, _("Nothing of theirs is left in this run."))
+        return redirect("expense-payroll-run", run_id=run_id)
+    messages.success(
+        request,
+        _(
+            "%(name)s's %(count)s expenses are out of this run and wait for a "
+            "later one."
+        )
+        % {"name": name, "count": count},
+    )
+    if run.handed_off and not sheets.is_configured():
+        messages.warning(
+            request,
+            _("This run was downloaded. Tell payroll not to pay these from that file."),
+        )
+    if run.sheet_synced_at:
+        sync_to_sheet(request, run, quiet=True)
+    return redirect("expense-payroll-run", run_id=run_id)
 
 
 @login_required
@@ -831,6 +966,22 @@ def payroll_mark_paid(request, run_id):
             )
             return redirect("expense-payroll-run", run_id=run_id)
         items = list(run.items.filter(active=True))
+        checks = paid_checks(run, items)
+        if checks["problems"]:
+            for problem in checks["problems"]:
+                messages.error(request, problem)
+            return redirect("expense-payroll-run", run_id=run_id)
+        if checks["unreadable"] and request.POST.get("without_cad") != "1":
+            messages.error(
+                request,
+                _(
+                    "The CAD amounts could not be read from the Sheet: %(reason)s "
+                    "Confirm you keep the payroll record yourself, or fix the Sheet "
+                    "first."
+                )
+                % {"reason": checks["unreadable"]},
+            )
+            return redirect("expense-payroll-run", run_id=run_id)
         expenses = list(
             Expense.objects.select_for_update(of=("self",))
             .select_related("employee_id__employee_user_id")
@@ -839,7 +990,7 @@ def payroll_mark_paid(request, run_id):
         run.status = PayoutRun.PAID
         run.paid_on = paid_on
         run.payment_reference = reference
-        run.cad_paid = _cad_on_sheet(run)
+        run.cad_paid = checks["cad"]
         run.closed_by_name = _actor_name(request.user)
         run.closed_at = timezone.now()
         run.save()

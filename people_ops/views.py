@@ -75,8 +75,10 @@ def _hr_queue(user):
     waiting = waiting_for_payroll(scope)
     runs = visible_runs(scope)
     today = timezone.localdate()
+    # Only claims still in the run: those held or taken out were not paid.
     paid_this_month = PayoutRunItem.objects.filter(
-        run__in=runs.filter(status=PayoutRun.PAID, paid_on__gte=today.replace(day=1))
+        active=True,
+        run__in=runs.filter(status=PayoutRun.PAID, paid_on__gte=today.replace(day=1)),
     )
     oldest_days = (
         (today - timezone.localtime(review["oldest"]).date()).days

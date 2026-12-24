@@ -6,6 +6,7 @@ a three-period replay, and the possible-duplicate hint.
 
 from copy import deepcopy
 from datetime import timedelta
+from decimal import Decimal
 from unittest import mock
 from urllib.parse import unquote
 
@@ -15,8 +16,9 @@ from django.urls import reverse
 
 from expense import payroll, sheets
 from expense.models import Expense, ExpenseProof, ExpenseReview, PayoutRun
-from expense.tests.test_payroll import TODAY, PayrollBase
-from horilla.testkit import make_company, make_employee, make_user
+from expense.tests.test_payroll import TODAY, PayrollBase, make_employee
+from horilla.testkit import make_company, make_user
+from notifications.models import Notification
 
 
 class FakeSheet(sheets.SheetClient):
@@ -51,7 +53,7 @@ class FakeSheet(sheets.SheetClient):
             last = max((r for r, c in grid if c == 0), default=-1)
             return {
                 "values": [
-                    [grid[r, c] for c in range(width) if (r, c) in grid]
+                    [self._shown(grid, r, c) for c in range(width) if (r, c) in grid]
                     for r in range(first, last + 1)
                 ]
             }
@@ -77,6 +79,24 @@ class FakeSheet(sheets.SheetClient):
                     for value in cell.get("userEnteredValue", {}).values():
                         self.tabs[title][row, column] = value
         return {}
+
+    def _shown(self, grid, row, column):
+        """
+        What Google would show: the summary's formulas as if every rate were
+        1, so each person is Ready with the sum of their unpaid claims.
+        Tests set a cell to a plain value to show something else.
+        """
+        value = grid[row, column]
+        if not str(value).startswith("="):
+            return value
+        if column == 2:
+            return sheets.READY
+        email = grid[row, 0]
+        return sum(
+            r["Amount"]
+            for r in self.rows().values()
+            if r["Company Email"] == email and r["Status"] == sheets.APPROVED
+        )
 
     def summary(self):
         """Email -> (Expense CAD cell, Check cell) of the summary tab."""
@@ -303,30 +323,80 @@ class SheetSyncTests(SheetBase):
         self.sync(run)
         self.assertNotIn("left@test.horilla", self.sheet.summary())
 
+    def show(self, email, total, check):
+        """Make the Sheet's summary show ``total`` and ``check`` for ``email``."""
+        grid = self.sheet.tabs[sheets.SUMMARY_TAB]
+        for (r, c), value in list(grid.items()):
+            if c == 0 and value == email:
+                grid[r, 1], grid[r, 2] = total, check
+
     def test_cad_shown_on_the_sheet_is_kept_when_marked_paid(self):
         self.expense(self.alice, 100)
         self.expense(self.bob, 5)
         run = self.create_run()
-        shown = {"pay-alice@test.horilla": (46, "Ready")}
-        shown["pay-bob@test.horilla"] = ("CHECK RATE", "CHECK RATE")
-        grid = self.sheet.tabs[sheets.SUMMARY_TAB]
-        for (r, c), value in list(grid.items()):
-            if c == 0 and value in shown:
-                grid[r, 1], grid[r, 2] = shown[value]
-        self.mark_paid(run)
+        self.show("pay-alice@test.horilla", 46, "Ready")
+        self.show("pay-bob@test.horilla", 3.5, "Ready")
+        self.mark_paid(run, without_cad="")
         run.refresh_from_db()
-        self.assertEqual(run.cad_paid, {"pay-alice@test.horilla": "46.00"})
+        self.assertEqual(
+            run.cad_paid,
+            {"pay-alice@test.horilla": "46.00", "pay-bob@test.horilla": "3.50"},
+        )
         page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
         self.assertContains(page, "46.00")
-        self.assertIsNone(page.context["cad_total"])  # Bob's is not known
+        self.assertEqual(page.context["cad_total"], Decimal("49.50"))
 
-    def test_sheet_failure_never_stops_marking_paid(self):
+    def test_check_rate_or_check_email_holds_mark_paid(self):
+        expense = self.expense(self.alice, 100)
+        self.expense(self.bob, 5, currency="USD")
+        run = self.create_run()
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["checks"]["problems"], [])
+        for check in ("CHECK RATE", "CHECK EMAIL"):
+            self.show("pay-bob@test.horilla", check, check)
+            page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+            self.assertContains(page, f"{check} for Test Employee")
+            self.mark_paid(run)
+            run.refresh_from_db()
+            expense.refresh_from_db()
+            self.assertEqual((run.status, expense.status), ("prepared", "approved"))
+            self.assertFalse(Notification.objects.exists())
+        self.show("pay-bob@test.horilla", 7, "Ready")
+        self.mark_paid(run, without_cad="")
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PAID)
+
+    def test_someone_missing_from_the_summary_holds_mark_paid(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        grid = self.sheet.tabs[sheets.SUMMARY_TAB]
+        row = next(r for (r, c), v in grid.items() if v == "pay-alice@test.horilla")
+        for key in [k for k in grid if k[0] == row]:
+            del grid[key]
+        self.mark_paid(run)
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
+
+    def test_unreadable_sheet_asks_before_closing_without_cad(self):
         self.expense(self.alice, 100)
         run = self.create_run()
         self.sheet.fail = True
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertContains(page, 'name="without_cad"')
+        self.mark_paid(run, without_cad="")
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
         self.mark_paid(run)
         run.refresh_from_db()
         self.assertEqual((run.status, run.cad_paid), (PayoutRun.PAID, {}))
+
+    def test_a_failed_last_sync_counts_as_unreadable(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        PayoutRun.objects.filter(pk=run.pk).update(sheet_error="Google refused")
+        self.mark_paid(run, without_cad="")
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
 
     def test_a_damaged_tab_is_reported_not_guessed(self):
         self.expense(self.alice, 100)
@@ -336,6 +406,107 @@ class SheetSyncTests(SheetBase):
         del self.sheet.grid[5, 0]
         self.sheet.grid[0, 0] = "something else"
         self.assertContains(self.sync(run), "headings")
+
+
+class HoldForLaterTests(SheetBase):
+    def hold(self, run, employee):
+        return self.client.post(
+            reverse("expense-payroll-hold", args=[run.pk]),
+            {"employee": employee.pk},
+            follow=True,
+        )
+
+    def test_someone_paid_on_another_date_waits_for_a_later_run(self):
+        alices = self.expense(self.alice, 100)
+        bobs = self.expense(self.bob, 70)
+        run = self.create_run()
+        page = self.hold(run, self.bob)
+        self.assertContains(page, "out of this run")
+        self.assertEqual(page.context["held"], ["Test Employee"])
+        # The run counts only what it still pays.
+        self.assertEqual(page.context["employee_count"], 1)
+        self.assertEqual(page.context["totals"], [("BDT", 100)])
+        # Not offered back to this run; the Sheet stops counting it.
+        self.assertEqual(page.context["new_expenses"], [])
+        self.assertEqual(self.sheet.rows()[bobs.claim_id]["Status"], "Withdrawn")
+        self.mark_paid(run)
+        alices.refresh_from_db()
+        bobs.refresh_from_db()
+        self.assertEqual((alices.status, bobs.status), ("paid", "approved"))
+        overview = self.client.get(reverse("people-ops")).context["hr"]
+        self.assertEqual(overview["paid_this_month"], [("BDT", 100)])
+        later = self.create_run()
+        self.assertEqual(list(later.items.values_list("expense", flat=True)), [bobs.pk])
+        self.assertEqual(self.sheet.rows()[bobs.claim_id]["Status"], "Approved")
+        self.assertEqual(len(self.sheet.rows()), 2)
+
+    def test_a_run_with_nobody_left_cannot_be_marked_paid(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        self.hold(run, self.alice)
+        self.mark_paid(run)
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
+
+    def test_only_an_open_run_can_hold(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        self.mark_paid(run)
+        self.hold(run, self.alice)
+        self.assertEqual(run.items.filter(active=True).count(), 1)
+
+
+class UndoApprovalTests(SheetBase):
+    def undo(self, expense, note="Approved the wrong one"):
+        return self.client.post(
+            reverse("expense-decide", args=[expense.pk]),
+            {"decision": "undo", "note": note, "revision": expense.current_revision()},
+            follow=True,
+        )
+
+    def test_mistaken_approval_goes_back_to_review_and_leaves_the_run(self):
+        expense = self.expense(self.alice, 100)
+        run = self.create_run()
+        page = self.client.get(reverse("expense-detail", args=[expense.pk]))
+        self.assertContains(page, "Undo approval")
+        self.assertContains(self.undo(expense, note=""), "Write why")
+        page = self.undo(expense)
+        self.assertContains(page, run.code)
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.SUBMITTED)
+        self.assertEqual(expense.reviews.last().action, ExpenseReview.UNAPPROVED)
+        self.assertEqual(expense.reviews.last().note, "Approved the wrong one")
+        self.assertFalse(run.items.filter(active=True).exists())
+        self.assertEqual(self.sheet.rows()[expense.claim_id]["Status"], "Withdrawn")
+        self.assertTrue(Notification.objects.filter(recipient=self.alice_user).exists())
+
+    def test_waiting_approval_is_undone_too(self):
+        expense = self.expense(self.alice, 100)
+        self.undo(expense)
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.SUBMITTED)
+
+    def test_a_paid_expense_keeps_its_approval(self):
+        expense = self.expense(self.alice, 100)
+        run = self.create_run()
+        self.mark_paid(run)
+        self.assertContains(self.undo(expense), "already paid")
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.PAID)
+        page = self.client.get(reverse("expense-detail", args=[expense.pk]))
+        self.assertNotContains(page, "Undo approval")
+
+    def test_nobody_undoes_their_own_approval(self):
+        user = make_user("pay-hr2")
+        hr = make_employee(
+            company=self.company, email="pay-hr2@test.horilla", user=user
+        )
+        user.user_permissions.add(*self.hr_user.user_permissions.all())
+        expense = self.expense(hr, 100)
+        self.client.force_login(user)
+        self.undo(expense)
+        expense.refresh_from_db()
+        self.assertEqual(expense.status, Expense.APPROVED)
 
 
 class CurrencyMissingTests(PayrollBase):
@@ -392,7 +563,7 @@ class OneOpenRunTests(PayrollBase):
         self.assertContains(self.preview(TODAY.replace(day=1), TODAY), "is still open")
         self.client.post(
             reverse("expense-payroll-paid", args=[first.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
         second = self.create_run()
         self.assertNotEqual(second.pk, first.pk)
@@ -400,6 +571,16 @@ class OneOpenRunTests(PayrollBase):
 
 
 class IdentityTests(PayrollBase):
+    def test_personal_email_is_never_used(self):
+        type(self.alice.employee_work_info).objects.entire().filter(
+            employee_id=self.alice
+        ).update(email=None)
+        self.expense(self.alice, 100)
+        page = self.preview(TODAY.replace(day=1), TODAY)
+        self.assertEqual(page.context["missing_email"], ["Test Employee"])
+        self.assertContains(page, "No work email")
+        self.assertIsNone(self.create_run())
+
     def test_employee_without_email_blocks_the_run(self):
         self.alice.email = ""
         self.alice.save(update_fields=["email"])
@@ -469,7 +650,7 @@ class ThreePeriodReplayTests(PayrollBase):
         self.assertEqual(self.totals(run1), [("BDT", 100)])
         self.client.post(
             reverse("expense-payroll-paid", args=[run1.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
 
         # Bob's older expense is approved only now: it joins the next run.
@@ -482,7 +663,7 @@ class ThreePeriodReplayTests(PayrollBase):
         self.assertIn(late.pk, run2.items.values_list("expense_id", flat=True))
         self.client.post(
             reverse("expense-payroll-paid", args=[run2.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
 
         self.expense(self.bob, 25, TODAY)

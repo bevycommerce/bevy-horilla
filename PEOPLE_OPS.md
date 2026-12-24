@@ -17,7 +17,7 @@ The single document for People Ops in the internal HR app: what shipped, setup, 
 Staging runs `migrate` on boot. It applies:
 - `expense.0003_categories_currency_draft`: categories, currency, amounts with cents, drafts. Old expenses keep their amount; their currency stays blank.
 - `expense.0004_payout_runs`: payroll runs
-- `expense.0005_payout_cad_paid`: the CAD amounts kept with a paid run
+- `expense.0005_payroll_checks`: the CAD amounts kept with a paid run, and the "Approval undone" history step
 - `people_ops.0001_initial`
 - `people_ops.0002_insurance_portal_link`, which sets the insurance link to `https://www.bilil.net:7090/`
 
@@ -135,6 +135,8 @@ Employee submits ──► Submitted ──HR approves──► Approved ──p
                          ▲  │
                          │  └──HR rejects with a note──► Rejected
                          └──── employee edits & resubmits ◄──┘
+
+Approved, not yet paid ──HR undoes the approval, with a note──► Submitted again
 ```
 
 - Expenses from before part 2 show **Recorded before review** and never enter review or payroll.
@@ -142,6 +144,7 @@ Employee submits ──► Submitted ──HR approves──► Approved ──p
   - an expense with the same employee, date, amount and currency as another is tagged **Possible duplicate**; its page links to the other one(s)
   - the **Paid** tab lists what has been paid
 
+- **Approved by mistake?** On the expense page, HR open **Undo approval** and write why. It goes back to review, leaves the open payroll run, shows `Withdrawn` on the Sheet, and the employee is notified. A paid expense keeps its approval.
 - An expense approved before the currency was asked cannot be converted, so it is held out of payroll. **Payroll Handoff** lists these; HR reject them with a note, and the employee adds the currency and resubmits.
 
 ### Payroll, once per pay period (**Expenses → Payroll Handoff**)
@@ -152,7 +155,10 @@ Employee submits ──► Submitted ──HR approves──► Approved ──p
    - You see every claim and each employee's total, per currency.
 2. **Create payroll run.** Its expenses are reserved, so they cannot be paid twice, and are written to the expense Sheet as `Approved`. The Sheet converts them to CAD and the payroll Sheet picks them up.
 3. Check that everyone says `Ready`, then pay salaries as usual from the payroll Sheet. Keep a copy of the final payroll: it is a live view, and step 4 sets its expenses back to zero.
+   - Someone paid on another date? Click **Hold for later** on their row first. Their claims leave this run, show `Withdrawn` on the Sheet, and wait for the next run (they are not offered back to this one).
 4. **Mark as paid**, the same day. Enter the payment date and an optional reference. The claims become `Paid` on the Sheet and drop out of the next payout. Each person's CAD amount is saved with the run. Each employee gets a notification.
+   - The run page checks the Sheet first. While anyone shows `CHECK RATE` or `CHECK EMAIL`, is missing from `Portal Summary`, or has no work email, the button is off and the names are listed.
+   - If the Sheet can't be read (not connected, the last update failed, or Google did not answer), a warning says so, and HR must tick "Close it without the CAD amounts" to go on.
 5. Before payment you may **Cancel run**, with a reason.
    - If payroll may already have it (sent to the Sheet or downloaded), you also confirm that payroll will not pay it.
    - Its claims show `Withdrawn` on the Sheet and go back to waiting.
@@ -178,7 +184,9 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
   - the database allows one active run per expense, so it cannot be paid twice
   - a late approval goes into the next run, or the open one if HR add it
 - **One run open at a time**, enforced by the database, so every `Approved` row on the Sheet belongs to the same payout.
-- **Email is the match key, checked before anything is sent.** Only case and outer spaces are normalised. An employee being paid who has no email, or shares one with any active employee, blocks the run with the names shown.
+- **The work email is the match key, checked before anything is sent.** Only case and outer spaces are normalised. The personal email is never used, because the payroll Sheet lists work emails. An employee being paid who has no work email, or shares one with any active employee, blocks the run with the names shown.
+- **Mark as paid can't be undone, so it waits for a clean Sheet.** It is refused while anyone is not `Ready`. When the Sheet can't be read at all, HR may still close the run after confirming they keep the record, so payroll is never stuck on Google.
+- **One run, one payment date.** Someone paid on another day is held for a later run instead of giving one run several dates, so every claim's paid date stays true.
 - **Safe sheet writes.**
   - Everything goes in one request that Google applies whole or not at all, and syncs run one at a time.
   - Every sync rewrites the state of all claims, so it also repairs whatever an earlier failed sync missed.
@@ -189,7 +197,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 
 - **The period and Paid are set in Horilla only.** The Sheet shows them but cannot change them, so the two never disagree.
 - **Horilla writes the summary formulas.** HR have nothing to build or copy, and a new employee or currency appears by itself.
-- **The CAD paid is kept.** Rates are live, so last month's CAD could not be looked up later. Mark as paid reads each `Ready` total from the Sheet and saves it with the run. It is the value at that moment, so mark on the day of payment. If Google cannot be reached, the run is still marked paid, without CAD amounts.
+- **The CAD paid is kept.** Rates are live, so last month's CAD could not be looked up later. Mark as paid reads each `Ready` total from the Sheet and saves it with the run. It is the value at that moment, so mark on the day of payment. If Google cannot be reached, HR confirm before the run is marked paid without CAD amounts.
 - **A service account, not a person's login.** It can open only the files shared with it, works when people leave, and can be revoked at any time. Only the expense Sheet is shared with it.
 
 ### Access and settings
@@ -281,7 +289,7 @@ If the sheet can't be written (e.g. Google is down, or the sheet isn't shared), 
 python manage.py test expense people_ops base.tests.test_protected_media_access
 ```
 
-130 tests: expense form, drafts and their privacy, review, payroll runs, mixed currencies, repeated syncs, paid-claim exclusion, claims without a currency, one open run, email checks, a three-period replay, duplicates, retired routes, People Ops page, and private files. The Sheet is a fake that stores cells like Google would; tests never touch a real one. The summary formulas were also calculated in a separate spreadsheet engine, with made-up rates, for mixed currencies, a missing rate, a shared email and paid claims.
+142 tests: expense form, drafts and their privacy, review, payroll runs, mixed currencies, repeated syncs, paid-claim exclusion, claims without a currency, one open run, work-email checks, Mark as paid held on CHECK RATE / CHECK EMAIL or an unreadable Sheet, hold for later, undo approval, a bill the server cannot store, a three-period replay, duplicates, retired routes, People Ops page, and private files. The Sheet is a fake that stores cells like Google would; tests never touch a real one. The summary formulas were also calculated in a separate spreadsheet engine, with made-up rates, for mixed currencies, a missing rate, a shared email and paid claims.
 
 Also checked in Chrome against a running server with a fake Sheet: the whole flow below, on desktop and phone, and the upgrade and rollback with old expenses in the database.
 
@@ -300,6 +308,9 @@ You need **Employee**, **HR** (setup step b), and optionally a **third employee*
 | 7 | HR | **Open sheet**, then **Update sheet again** | Tab `Portal Claims`: one row per claim, original amount and currency, `Approved`. Still one row each after the second sync. Tab `Portal Summary`: one CAD total per employee, `Ready` |
 | 8 | HR | Try **Preview** again | "Run … is still open"; the create button is disabled |
 | 9 | Employee | Open an approved expense | "Included in payroll run PAY-…" |
+| 10a | HR | On the run, **Hold for later** one person | Their rows say `Withdrawn`; "Held for a later run" lists them; the next run picks them up |
+| 10b | HR | Open an approved claim in the run, **Undo approval** with a note | Back in **To review**; its row says `Withdrawn`; the employee is notified |
+| 10c | HR | In the Sheet, if anyone shows `CHECK RATE` | **Mark as paid** is off and names them |
 | 10 | HR | **Mark as paid** with today's date | Status Paid; the employee is notified; the Sheet rows say `Paid` and the CAD totals drop them; the run page shows **CAD when paid** |
 | 11 | HR | Make another run, then **Cancel this run** | It asks you to confirm payroll won't pay it; its rows say `Withdrawn` |
 | 12 | Anyone | Open `/hr/`, `/expenses/`, `/insurance/` | Redirect to People Ops, Expense Log, insurance portal |
@@ -323,6 +334,8 @@ To undo part 2: run `migrate expense 0001`, then revert. To undo part 1: revert 
 ---
 
 ## 8. Remaining / next
+
+- **Staging uploads folder.** On 24 Dec 2026 a bill upload on staging failed with `Permission denied: '/app/media/expense'`: the media volume belongs to root (likely from the v1 copy), and the app runs as `appuser` (uid 1000). Horilla shows such errors as a 404 page. Fix once on the server: `docker exec -u 0 <web container> chown -R 1000:1000 /app/media`. The expense form now says when a bill can't be saved instead of a 404.
 
 - **Connect the Google Sheet on staging** (setup step c). It needs a service account key, so it can only be done on the server. The sync was tested against a fake Google API; the first real run should be checked by eye (click-test steps 6–7).
 - **Point the payroll Sheet at `Portal Summary`** (setup step d). Google Finance rates and `IMPORTRANGE` only run inside Google, so they have not been tried yet.

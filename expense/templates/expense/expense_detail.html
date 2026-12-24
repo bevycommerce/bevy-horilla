@@ -90,6 +90,22 @@
                 <div class="xp-card xp-pad xp-sub">{% trans "Approved. It will be added to the next payroll run." %}</div>
             {% endif %}
 
+            {% if can_undo %}
+                <details class="xp-card xp-pad">
+                    <summary style="cursor: pointer; font-weight: 600">{% trans "Approved by mistake? Undo approval" %}</summary>
+                    <form method="post" action="{% url 'expense-decide' expense.pk %}" hx-boost="false" style="margin-top: 12px">
+                        {% csrf_token %}
+                        <input type="hidden" name="decision" value="undo">
+                        <input type="hidden" name="next" value="{{ next }}">
+                        <input type="hidden" name="revision" value="{{ revision }}">
+                        <p class="xp-sub" style="margin-bottom: 8px">{% if payout_run %}{% blocktrans with code=payout_run.code %}It goes back to review and leaves payroll run {{ code }}; the Sheet shows it as Withdrawn. The employee is notified.{% endblocktrans %}{% else %}{% trans "It goes back to review and stays out of payroll until it is approved again. The employee is notified." %}{% endif %}</p>
+                        <label for="xp-undo-note" class="xp-sub" style="display: block; margin-bottom: 6px">{% trans "Why? (required, the employee will see this)" %}</label>
+                        <textarea class="xp-textarea" id="xp-undo-note" name="note" maxlength="500" required></textarea>
+                        <button type="submit" class="xp-btn xp-btn--danger" style="margin-top: 10px">{% trans "Undo approval" %}</button>
+                    </form>
+                </details>
+            {% endif %}
+
             {% if can_edit %}
                 <div class="xp-card xp-pad xp-row-actions">
                     <div class="xp-sub">

@@ -88,13 +88,26 @@
             {% if run.status == "prepared" %}
                 <div class="pr-card">
                     <div class="pr-card-title">{% trans "Mark as paid" %}</div>
-                    <p class="pr-muted" style="margin-bottom: 10px">{% trans "Do this on the day the salaries are sent. Every expense becomes Paid here and on the Sheet, each person's CAD amount is saved with this run, and each employee is notified. This cannot be undone." %}</p>
+                    <p class="pr-muted" style="margin-bottom: 10px">{% trans "Do this on the day the salaries are sent. Every expense becomes Paid here and on the Sheet, each person's CAD amount is saved with this run, and each employee is notified. This cannot be undone. Someone paid on another date? Use Hold for later below first." %}</p>
+                    {% if checks.problems %}
+                        <div class="pr-alert pr-alert-warn" role="alert">
+                            <strong>{% trans "Fix these before marking paid:" %}</strong>
+                            {% for problem in checks.problems %}<div style="margin-top: 4px">{{ problem }}</div>{% endfor %}
+                        </div>
+                    {% elif checks.unreadable %}
+                        <div class="pr-alert pr-alert-warn" role="alert"><strong>{% trans "The CAD amounts can't be read from the Sheet, so they won't be saved with this run." %}</strong> {{ checks.unreadable }}</div>
+                    {% else %}
+                        <div class="pr-alert pr-alert-info">{% trans "Everyone in this run shows Ready on the Sheet." %}</div>
+                    {% endif %}
                     <form method="post" action="{% url 'expense-payroll-paid' run.pk %}" hx-boost="false" class="pr-form">
                         {% csrf_token %}
                         <label>{% trans "Paid on" %}<input class="pr-input" type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
                         <label>{% trans "Payment reference (optional)" %}<input class="pr-input" type="text" name="reference" maxlength="100" placeholder="{% trans 'e.g. bank batch or payroll month' %}" style="min-width: 240px"></label>
+                        {% if checks.unreadable and not checks.problems %}
+                            <label class="pr-check" style="height: auto; flex-basis: 100%"><input type="checkbox" name="without_cad" value="1" required> {% trans "Close it without the CAD amounts. I keep the final payroll record myself." %}</label>
+                        {% endif %}
                         {% trans "Mark this run as paid? This cannot be undone." as confirm_paid %}
-                        <button type="submit" class="pr-btn pr-btn-pay" onclick="return confirm('{{ confirm_paid|escapejs }}')">{% trans "Mark as paid" %}</button>
+                        <button type="submit" class="pr-btn pr-btn-pay"{% if checks.problems %} disabled title="{% trans 'Fix the problems above first' %}"{% else %} onclick="return confirm('{{ confirm_paid|escapejs }}')"{% endif %}>{% trans "Mark as paid" %}</button>
                     </form>
                 </div>
             {% endif %}
@@ -102,7 +115,7 @@
             <div class="pr-card-title">{% trans "Per employee" %}</div>
             <div class="pr-table-box" style="margin-bottom: 18px">
                 <table class="pr-table">
-                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th>{% trans "Total" %}</th>{% if run.cad_paid %}<th class="pr-num">{% trans "CAD when paid" %}</th>{% endif %}</tr></thead>
+                    <thead><tr><th>{% trans "Employee" %}</th><th>{% trans "Employee ID" %}</th><th>{% trans "Company Email" %}</th><th class="pr-num">{% trans "Expenses" %}</th><th>{% trans "Total" %}</th>{% if run.cad_paid %}<th class="pr-num">{% trans "CAD when paid" %}</th>{% endif %}{% if run.status == "prepared" %}<th></th>{% endif %}</tr></thead>
                     <tbody>
                         {% for person in people %}
                             <tr>
@@ -112,13 +125,18 @@
                                 <td class="pr-num" data-label="{% trans 'Expenses' %}">{{ person.count }}</td>
                                 <td data-label="{% trans 'Total' %}"><div>{% include "expense/_totals.html" with totals=person.totals %}</div></td>
                                 {% if run.cad_paid %}<td class="pr-num" data-label="{% trans 'CAD when paid' %}">{{ person.cad|default:"-" }}</td>{% endif %}
+                                {% if run.status == "prepared" %}<td class="pr-num">
+                                    {% blocktrans with name=person.employee_name asvar confirm_hold %}Take {{ name }}'s expenses out of this run? They wait for a later run, and the Sheet shows them as Withdrawn.{% endblocktrans %}
+                                    <form method="post" action="{% url 'expense-payroll-hold' run.pk %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="employee" value="{{ person.employee_id }}"><button type="submit" class="pr-btn pr-btn-soft" onclick="return confirm('{{ confirm_hold|escapejs }}')">{% trans "Hold for later" %}</button></form>
+                                </td>{% endif %}
                             </tr>
                         {% empty %}
-                            <tr><td colspan="6" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
+                            <tr><td colspan="7" class="pr-empty">{% trans "This run no longer holds any expenses." %}</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
+            {% if held %}<div class="pr-muted" style="margin: -8px 0 18px">{% trans "Held for a later run:" %} {{ held|join:", " }}</div>{% endif %}
 
             {% if items %}
                 <div class="pr-card-title">{% trans "Expenses" %}</div>

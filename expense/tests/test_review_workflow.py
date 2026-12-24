@@ -7,6 +7,7 @@ an append-only history. Approved and legacy expenses can no longer change.
 import shutil
 import tempfile
 from datetime import date
+from unittest import mock
 
 from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -103,6 +104,30 @@ class ExpenseWorkflowBase(TestCase):
 
 
 class SubmitTests(ExpenseWorkflowBase):
+    def test_a_bill_the_server_cannot_store_is_reported_on_the_form(self):
+        # Staging once had an uploads folder the app could not write to.
+        storage = ExpenseProof._meta.get_field("file").storage
+        before = Expense.objects.count()
+        with mock.patch.object(
+            storage, "save", side_effect=PermissionError(13, "Permission denied")
+        ):
+            self.as_user(self.employee_user)
+            response = self.client.post(
+                reverse("expense-submit"),
+                {
+                    "expense_date": date.today().isoformat(),
+                    "vendor": "Cafe",
+                    "description": "Client lunch",
+                    "amount": "850",
+                    "category": self.category.pk,
+                    "currency": "BDT",
+                    "proofs": [receipt()],
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "The bill could not be saved")
+        self.assertEqual(Expense.objects.count(), before)
+
     def test_new_expense_is_submitted_with_history(self):
         expense = self.submit()
         self.assertEqual(expense.status, Expense.SUBMITTED)

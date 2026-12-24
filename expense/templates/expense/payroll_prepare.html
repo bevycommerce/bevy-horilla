@@ -21,8 +21,8 @@
 
                 {% if missing_email or shared_email %}
                     <div class="pr-alert pr-alert-warn" role="alert">
-                        <strong>{% trans "Payroll cannot match these employees by email. Fix their profiles (Employee → Work Information → Work Email), then preview again." %}</strong>
-                        {% if missing_email %}<div style="margin-top: 4px">{% trans "No email:" %} {{ missing_email|join:", " }}</div>{% endif %}
+                        <strong>{% trans "Payroll cannot match these employees by work email. Fix their profiles (Employee → Work Information → Work Email), then preview again." %}</strong>
+                        {% if missing_email %}<div style="margin-top: 4px">{% trans "No work email:" %} {{ missing_email|join:", " }}</div>{% endif %}
                         {% for email, names in shared_email.items %}<div style="margin-top: 4px">{% blocktrans with names=names|join:", " %}Same email {{ email }} used by: {{ names }}{% endblocktrans %}</div>{% endfor %}
                     </div>
                 {% endif %}

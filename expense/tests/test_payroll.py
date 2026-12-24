@@ -17,10 +17,20 @@ from openpyxl import load_workbook
 
 from expense import sheets
 from expense.models import Expense, ExpenseReview, PayoutRun, PayoutRunItem
-from horilla.testkit import make_company, make_employee, make_user
+from horilla import testkit
+from horilla.testkit import make_company, make_user
 from notifications.models import Notification
 
 TODAY = date.today()
+
+
+def make_employee(**kwargs):
+    """An employee whose work email is ``email``: payroll matches only on it."""
+    employee = testkit.make_employee(**kwargs)
+    info = employee.employee_work_info
+    type(info).objects.entire().filter(pk=info.pk).update(email=kwargs["email"])
+    employee.employee_work_info.refresh_from_db()
+    return employee
 
 
 def grant(user, *codenames):
@@ -112,10 +122,11 @@ class PayrollBase(TestCase):
         page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
         return page.context["totals"]
 
-    def mark_paid(self, run):
+    def mark_paid(self, run, without_cad="1"):
+        # Without a connected Sheet no CAD can be read, so HR confirm that.
         return self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": without_cad},
         )
 
 
@@ -287,7 +298,11 @@ class CloseRunTests(PayrollBase):
         run = self.create_run()
         response = self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat(), "reference": "Dec salary"},
+            {
+                "paid_on": TODAY.isoformat(),
+                "reference": "Dec salary",
+                "without_cad": "1",
+            },
         )
         self.assertEqual(response.status_code, 302)
         run.refresh_from_db()
@@ -335,8 +350,8 @@ class CloseRunTests(PayrollBase):
         expense = self.expense(self.alice, 100)
         run = self.create_run()
         url = reverse("expense-payroll-paid", args=[run.pk])
-        self.client.post(url, {"paid_on": TODAY.isoformat()})
-        self.client.post(url, {"paid_on": TODAY.isoformat()})
+        self.client.post(url, {"paid_on": TODAY.isoformat(), "without_cad": "1"})
+        self.client.post(url, {"paid_on": TODAY.isoformat(), "without_cad": "1"})
         self.assertEqual(expense.reviews.filter(action=ExpenseReview.PAID).count(), 1)
 
     def test_cancel_needs_a_reason_and_frees_the_expenses(self):
@@ -387,7 +402,7 @@ class CloseRunTests(PayrollBase):
         self.assertContains(self.client.get(reverse("expense-payroll")), run.code)
         self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat(), "reference": "REF-9"},
+            {"paid_on": TODAY.isoformat(), "reference": "REF-9", "without_cad": "1"},
         )
         paid = self.client.get(page)
         self.assertContains(paid, "REF-9")
@@ -425,7 +440,7 @@ class ExpensePageTests(PayrollBase):
         self.client.force_login(self.hr_user)
         self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
         self.client.force_login(self.alice_user)
         page = self.client.get(reverse("expense-detail", args=[expense.pk]))
@@ -436,7 +451,7 @@ class ExpensePageTests(PayrollBase):
         run = self.create_run()
         self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
         queue = self.client.get(reverse("expense-review"), {"status": "paid"})
         self.assertEqual(len(queue.context["expenses"]), 1)
@@ -493,7 +508,7 @@ class PayrollAccessTests(PayrollBase):
                 self.assertNotEqual(response.status_code, 200)
         self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
         run.refresh_from_db()
         self.assertEqual(run.status, PayoutRun.PREPARED)
@@ -515,7 +530,7 @@ class PayrollAccessTests(PayrollBase):
         )
         self.client.post(
             reverse("expense-payroll-paid", args=[run.pk]),
-            {"paid_on": TODAY.isoformat()},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
         )
         run.refresh_from_db()
         self.assertEqual(run.status, PayoutRun.PREPARED)

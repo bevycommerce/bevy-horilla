@@ -350,14 +350,22 @@ def summary_rows(run, emails, shared, currencies):
     return rows
 
 
-def read_cad_totals():
-    """{email: CAD total} as the summary shows them now, warnings left out."""
-    totals = {}
+def read_summary():
+    """
+    {email: (CAD total, Check)} as the summary shows them now. The total is
+    text with two decimals when Check is Ready, else None. Raises
+    SheetSyncError.
+    """
+    found = {}
     cells = f"'{SUMMARY_TAB}'!A{SUMMARY_FIRST_ROW}:C"
     for row in SheetClient().values(cells):
-        if len(row) == 3 and row[2] == READY and isinstance(row[1], (int, float)):
-            totals[row[0]] = f"{row[1]:.2f}"
-    return totals
+        if not row or not str(row[0]).strip():
+            continue
+        row = list(row) + ["", "", ""]
+        check = str(row[2]).strip()
+        ready = check == READY and isinstance(row[1], (int, float))
+        found[str(row[0]).strip()] = (f"{row[1]:.2f}" if ready else None, check)
+    return found
 
 
 def write_claims(rows, summary, client=None):

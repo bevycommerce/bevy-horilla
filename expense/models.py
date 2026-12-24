@@ -199,8 +199,8 @@ class ExpenseProof(models.Model):
 
 class ExpenseReview(models.Model):
     """
-    One step in an expense's history: submitted, edited, resubmitted, approved
-    or rejected. Rows are only ever added, never changed or deleted, so earlier
+    One step in an expense's history: submitted, edited, resubmitted, approved,
+    rejected, approval undone or paid. Rows are only ever added, never changed or deleted, so earlier
     review notes and the values HR saw at each step are kept.
     """
 
@@ -210,6 +210,7 @@ class ExpenseReview(models.Model):
     APPROVED = "approved"
     REJECTED = "rejected"
     PAID = "paid"
+    UNAPPROVED = "unapproved"
     ACTION_CHOICES = [
         (SUBMITTED, _("Submitted")),
         (EDITED, _("Edited")),
@@ -217,6 +218,7 @@ class ExpenseReview(models.Model):
         (APPROVED, _("Approved")),
         (REJECTED, _("Rejected")),
         (PAID, _("Paid")),
+        (UNAPPROVED, _("Approval undone")),
     ]
 
     # PROTECT: an expense with review history cannot be deleted, so the

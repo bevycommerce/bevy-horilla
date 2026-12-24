@@ -14,12 +14,21 @@ SUBMENUS = [
         "redirect": reverse_lazy("expense-submit"),
     },
     {
+        "menu": _("My Expenses"),
+        "redirect": reverse_lazy("expense-mine"),
+    },
+    {
         "menu": _("Expense Log"),
         "redirect": reverse_lazy("expense-log"),
     },
     {
         "menu": _("Review Expenses"),
         "redirect": reverse_lazy("expense-review"),
+        "accessibility": "expense.sidebar.review_accessibility",
+    },
+    {
+        "menu": _("Payroll Handoff"),
+        "redirect": reverse_lazy("expense-payroll"),
         "accessibility": "expense.sidebar.review_accessibility",
     },
 ]

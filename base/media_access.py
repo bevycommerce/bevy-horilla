@@ -124,6 +124,9 @@ def _expense_proof(viewer, proof):
     # team's expenses there, so not here.
     if viewer.is_employee(proof.expense.employee_id_id):
         return True
+    if proof.expense.status == "draft":
+        # A draft is the employee's own until it is submitted.
+        return False
     from expense.access import hr_company_scope, within_scope
 
     scope = hr_company_scope(viewer.user, "view_expense", "change_expense")

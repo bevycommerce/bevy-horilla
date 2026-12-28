@@ -342,7 +342,8 @@ class PayoutRunItem(models.Model):
     """
     One expense in a payroll run, with who it pays as they were when the run
     was prepared. ``active`` is cleared when the run is cancelled; an expense
-    can be in only one active run, which the database enforces.
+    can be in only one active run, which the database enforces. ``held_at``
+    says when HR held it for a later run.
     """
 
     run = models.ForeignKey(PayoutRun, on_delete=models.PROTECT, related_name="items")
@@ -350,6 +351,7 @@ class PayoutRunItem(models.Model):
         Expense, on_delete=models.PROTECT, related_name="payout_items"
     )
     active = models.BooleanField(default=True)
+    held_at = models.DateTimeField(null=True, blank=True)
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, choices=Expense.CURRENCY_CHOICES)
     employee = models.ForeignKey(

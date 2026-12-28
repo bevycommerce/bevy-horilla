@@ -613,6 +613,31 @@ class UndoApprovalTests(SheetBase):
         again.refresh_from_db()
         self.assertEqual(again.status, Expense.PAID)
 
+    def test_a_hold_after_adding_it_back_is_kept(self):
+        self.expense(self.alice, 100)
+        bobs = self.expense(self.bob, 30)
+        run = self.create_run()
+        self.undo(bobs)
+        self.approve(bobs)
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.client.post(
+            reverse("expense-payroll-add", args=[run.pk]),
+            {"preview_key": page.context["preview_key"]},
+        )
+        self.assertTrue(run.items.filter(expense=bobs, active=True).exists())
+        self.client.post(
+            reverse("expense-payroll-hold", args=[run.pk]), {"employee": self.bob.pk}
+        )
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["new_expenses"], [])
+        self.assertEqual(page.context["held"], ["Test Employee"])
+        # Undone and approved again after the hold: offered again.
+        self.undo(bobs)
+        self.approve(bobs)
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["new_expenses"], [bobs])
+        self.assertEqual(page.context["held"], [])
+
     def test_mark_paid_is_refused_while_an_approved_claim_is_left_out(self):
         self.expense(self.alice, 100)
         later = self.expense(self.alice, 30)

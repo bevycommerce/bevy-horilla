@@ -148,17 +148,17 @@ def eligible_expenses(scope, period_start, period_end, include_older, run=None):
 
 def held_for_later(run):
     """
-    Ids of the expenses HR held for later from this run: out of it, and not
-    sent back to review since. A claim whose approval was undone and then
+    Ids of the expenses HR held for later from this run, and not sent back
+    to review since the hold. A claim whose approval was undone and then
     approved again is not held: it is offered to the run again.
     """
     undone_since = ExpenseReview.objects.filter(
         expense=OuterRef("expense"),
         action=ExpenseReview.UNAPPROVED,
-        created_at__gte=run.created_at,
+        created_at__gte=OuterRef("held_at"),
     )
     return (
-        run.items.filter(active=False)
+        run.items.filter(active=False, held_at__isnull=False)
         .exclude(Exists(undone_since))
         .values("expense_id")
     )
@@ -970,7 +970,7 @@ def payroll_hold(request, run_id):
             return redirect("expense-payroll-run", run_id=run_id)
         theirs = run.items.filter(active=True, employee_id=request.POST.get("employee"))
         name = theirs.values_list("employee_name", flat=True).first()
-        count = theirs.update(active=False)
+        count = theirs.update(active=False, held_at=timezone.now())
     if not count:
         messages.info(request, _("Nothing of theirs is left in this run."))
         return redirect("expense-payroll-run", run_id=run_id)

@@ -31,7 +31,13 @@ from expense.models import (
     PayoutRun,
     PayoutRunItem,
 )
-from expense.payroll import active_payout, open_run, sync_to_sheet, totals_by_currency
+from expense.payroll import (
+    active_payout,
+    open_run,
+    sync_to_sheet,
+    totals_by_currency,
+    visible_runs,
+)
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -780,14 +786,22 @@ def expense_decide(request, expense_id):
     current = open_run() if approved else None
     if current is not None:
         # A payroll run is already open: it does not take this claim by itself.
-        messages.info(
-            request,
-            _(
-                "Payroll run %(code)s is open. Open it and use Add to this run, "
-                "or this claim waits for the next run."
+        # Only a run this HR can open is named; another company's is not.
+        scope = hr_company_scope(request.user, "change_expense")
+        if visible_runs(scope).filter(pk=current.pk).exists():
+            messages.info(
+                request,
+                _(
+                    "Payroll run %(code)s is open. Open it and use Add to this "
+                    "run, or this claim waits for the next run."
+                )
+                % {"code": current.code},
             )
-            % {"code": current.code},
-        )
+        else:
+            messages.info(
+                request,
+                _("A payroll run is open. This claim waits for the next run."),
+            )
     return back
 
 

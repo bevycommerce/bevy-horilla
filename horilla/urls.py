@@ -31,7 +31,6 @@ from horilla_crumbs.views import breadcrumbs_fragment
 
 from . import settings
 from .__version__ import API_VERSION
-from .people_operations_preview import people_operations_preview
 
 logger = logging.getLogger(__name__)
 
@@ -136,8 +135,13 @@ def metrics(request):
 
 
 urlpatterns = [
-    path("people-ops/", people_operations_preview, name="people-operations-preview"),
+    path("people-ops/", include("people_ops.urls")),
     path("people-ops", RedirectView.as_view(url="/people-ops/", permanent=False)),
+    # The retired People Operations prototype lived here; old bookmarks land
+    # on the real pages.
+    re_path(r"^hr(/.*)?$", RedirectView.as_view(url="/people-ops/")),
+    re_path(r"^expenses(/.*)?$", RedirectView.as_view(url="/expense/log/")),
+    re_path(r"^insurance(/.*)?$", RedirectView.as_view(url="/people-ops/insurance/")),
     path("admin/", admin.site.urls),
     # django.contrib.auth.urls is here for the password_reset_* routes its forms
     # and mails reverse. Its /accounts/login/ renders registration/login.html,
@@ -170,10 +174,6 @@ urlpatterns = [
     path("health/", health_check),
     path("ready/", readiness_check),
     path("metrics/", metrics),
-    re_path(
-        r"^(?P<module>hr|expenses|insurance)(?P<relative>/.*)?$",
-        people_operations_preview,
-    ),
 ]
 
 # if settings.DEBUG:

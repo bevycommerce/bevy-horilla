@@ -1,0 +1,1 @@
+{% load i18n %}{% for currency, total in totals %}<span class="xp-total"><span class="xp-total-cur">{% if currency %}{{ currency }}{% else %}{% trans "Not recorded" %}{% endif %}</span> <strong class="xp-mono">{{ total|floatformat:"2g" }}</strong></span>{% empty %}<span class="xp-total"><strong class="xp-mono">0</strong></span>{% endfor %}

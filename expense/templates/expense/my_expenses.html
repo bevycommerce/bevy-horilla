@@ -1,0 +1,79 @@
+{% extends 'index.html' %}
+{% load i18n %}
+{% block content %}
+    {% include "expense/_styles.html" %}
+    <style>
+        .xp-filter { display: flex; gap: 10px; padding: 0 22px 14px; }
+        .xp-filter input, .xp-filter select { height: 40px; padding: 0 12px; border: 1px solid var(--xp-line); border-radius: 10px; background: var(--xp-field); color: var(--xp-ink); font-size: 13.5px; }
+        .xp-filter input { flex: 1 1 auto; min-width: 0; }
+        .xp-filter select { flex: 0 0 150px; }
+        .xp-count { font-size: 12.5px; color: var(--xp-muted); }
+        @media (max-width: 640px) { .xp-filter { flex-wrap: wrap; padding: 0 16px 12px; } .xp-filter select { flex: 1 1 100%; } }
+    </style>
+    <div class="oh-wrapper">
+        <div class="xp">
+            <div class="xp-head">
+                <div>
+                    <div class="xp-eyebrow">{% trans "People operations" %}</div>
+                    <h1 class="xp-title">{% trans "My expenses" %}</h1>
+                    <div class="xp-sub">{% trans "Every bill, original amount and review status in one place." %}</div>
+                </div>
+                <a class="xp-btn xp-btn--primary" href="{% url 'expense-submit' %}">+ {% trans "Submit expense" %}</a>
+            </div>
+
+            <div class="xp-card">
+                <div class="xp-card-head">
+                    <h2 class="xp-card-title">{% trans "Expense history" %}</h2>
+                    <span class="xp-count">{% blocktrans count counter=expenses|length %}{{ counter }} claim{% plural %}{{ counter }} claims{% endblocktrans %}</span>
+                </div>
+                <form class="xp-filter" method="get">
+                    <input type="search" name="q" value="{{ query }}" placeholder="{% trans 'Search vendor, category or claim ID...' %}" aria-label="{% trans 'Search' %}" />
+                    <select name="status" aria-label="{% trans 'Status' %}" onchange="this.form.submit()">
+                        <option value="">{% trans "All" %}</option>
+                        {% for code, label in status_choices %}<option value="{{ code }}"{% if status == code %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                    </select>
+                </form>
+                <div class="xp-table-wrap">
+                    <table class="xp-table">
+                        <thead>
+                            <tr>
+                                <th>{% trans "Expense / category" %}</th>
+                                <th>{% trans "Date" %}</th>
+                                <th>{% trans "Amount" %}</th>
+                                <th>{% trans "Status" %}</th>
+                                <th><span class="sr-only">{% trans "Open" %}</span></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for item in expenses %}
+                                <tr>
+                                    <td>
+                                        <div class="xp-strong">{{ item.vendor }}</div>
+                                        <div class="xp-small">{{ item.category|default:_("No category") }}</div>
+                                    </td>
+                                    <td data-label="{% trans 'Date' %}">
+                                        <div class="xp-mono">{{ item.expense_date|date:"Y-m-d" }}</div>
+                                        <div class="xp-small">{{ item.claim_id }}</div>
+                                    </td>
+                                    <td data-label="{% trans 'Amount' %}"><div class="xp-strong xp-mono">{% if item.currency %}{{ item.currency }} {% endif %}{{ item.amount|floatformat:"2g" }}</div></td>
+                                    <td>{% include "expense/_status_badge.html" with status=item.status label=item.get_status_display %}</td>
+                                    <td style="text-align: right">
+                                        {% if item.status == "draft" %}
+                                            <a class="xp-link" href="{% url 'expense-edit' item.pk %}">{% trans "Continue" %} &rarr;</a>
+                                        {% else %}
+                                            <a class="xp-link" href="{% url 'expense-detail' item.pk %}">{% trans "View" %} &rarr;</a>
+                                        {% endif %}
+                                    </td>
+                                </tr>
+                            {% empty %}
+                                <tr><td colspan="5" class="xp-empty">
+                                    {% if query or status %}{% trans "No claims match this search." %}{% else %}{% trans "No expenses yet. Submit your first one with the button above." %}{% endif %}
+                                </td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+{% endblock %}

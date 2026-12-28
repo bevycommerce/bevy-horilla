@@ -16,7 +16,7 @@ Checked 24 Nov 2026.
 | Archive | `/root/v2-cutover/horilla-v1.dump` and `/root/v2-cutover/media-v1` |
 | Copy script | `/root/v2-cutover/copy_v1_to_v2.py` |
 
-Attendance, Workspace (sign-in, breaks, Fix My Times), Daily Updates, and Reminders are the v2 apps. People Operations is added from the old staging line at `/people-ops/`, `/hr/`, `/expenses/`, and `/insurance/`. `/daily-updates/` stays the real Daily Updates app. The suite page links there.
+Attendance, Workspace (sign-in, breaks, Fix My Times), Daily Updates, and Reminders are the v2 apps. People Operations lives at `/people-ops/` (the `people_ops` app); see `PEOPLE_OPS.md`. The earlier fictional prototype routes `/hr/`, `/expenses/` and `/insurance/` were retired. `/daily-updates/` is the real Daily Updates app.
 
 Copied rows: 76 users, 75 employees, 658 attendance, 185 leave requests, 73 contracts, 1,370 candidates. Six candidates with a null stage were given a stage. Passwords still sign in. History and audit stayed in the v1 database.
 

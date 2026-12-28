@@ -6,7 +6,8 @@ an append-only history. Approved and legacy expenses can no longer change.
 
 import shutil
 import tempfile
-from datetime import date
+from datetime import date, datetime
+from datetime import timezone as dt_timezone
 from unittest import mock
 
 from django.conf import settings
@@ -105,6 +106,18 @@ class ExpenseWorkflowBase(TestCase):
 
 
 class SubmitTests(ExpenseWorkflowBase):
+    @override_settings(TIME_ZONE="Asia/Dhaka")
+    def test_today_in_dhaka_is_not_a_future_date(self):
+        # 09:00 in Dhaka is still the day before in UTC-5, where staging ran.
+        dhaka_morning = datetime(2027, 3, 15, 3, 0, tzinfo=dt_timezone.utc)
+        with mock.patch("django.utils.timezone.now", return_value=dhaka_morning):
+            self.as_user(self.employee_user)
+            page = self.client.get(reverse("expense-submit"))
+            self.assertContains(page, 'max="2027-03-15"')
+            expense = self.submit(expense_date="2027-03-15")
+            self.assertEqual(expense.expense_date.isoformat(), "2027-03-15")
+            self.assertEqual(expense.status, Expense.SUBMITTED)
+
     def test_a_category_that_is_not_a_plain_number_is_a_field_error(self):
         self.as_user(self.employee_user)
         for value in ("²", "9" * 30):

@@ -17,6 +17,7 @@ from django.db.models import Exists, Max, OuterRef, Q
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from django.utils.translation import gettext_noop
 from django.views.decorators.http import require_POST
@@ -30,7 +31,13 @@ from expense.models import (
     PayoutRun,
     PayoutRunItem,
 )
-from expense.payroll import active_payout, sync_to_sheet, totals_by_currency
+from expense.payroll import (
+    active_payout,
+    open_run,
+    sync_to_sheet,
+    totals_by_currency,
+    visible_runs,
+)
 from horilla.decorators import login_required, permission_required
 from notifications.signals import notify
 
@@ -192,7 +199,7 @@ def _read_form(request, existing_proofs=0, need_proof=True):
     except ValueError:
         errors["expense_date"] = _("Enter a valid date.")
     else:
-        if parsed_date > date.today():
+        if parsed_date > timezone.localdate():
             errors["expense_date"] = _("The date cannot be in the future.")
 
     if not values["vendor"]:
@@ -318,7 +325,7 @@ def _form_context(values, errors, **extra):
     return {
         "values": values,
         "errors": errors,
-        "today": date.today().isoformat(),
+        "today": timezone.localdate().isoformat(),
         "categories": list(ExpenseCategory.objects.filter(is_active=True)),
         "subscription_kind": ExpenseCategory.SUBSCRIPTION,
         "currencies": Expense.CURRENCY_CHOICES,
@@ -776,6 +783,25 @@ def expense_decide(request, expense_id):
     messages.success(
         request, _("Expense approved.") if approved else _("Expense rejected.")
     )
+    current = open_run() if approved else None
+    if current is not None:
+        # A payroll run is already open: it does not take this claim by itself.
+        # Only a run this HR can open is named; another company's is not.
+        scope = hr_company_scope(request.user, "change_expense")
+        if visible_runs(scope).filter(pk=current.pk).exists():
+            messages.info(
+                request,
+                _(
+                    "Payroll run %(code)s is open. Open it and use Add to this "
+                    "run, or this claim waits for the next run."
+                )
+                % {"code": current.code},
+            )
+        else:
+            messages.info(
+                request,
+                _("A payroll run is open. This claim waits for the next run."),
+            )
     return back
 
 
@@ -882,7 +908,7 @@ def expense_log(request):
     Expense log. Users with the view expense permission see every employee,
     everyone else sees only their own expenses.
     """
-    today = date.today()
+    today = timezone.localdate()
 
     def read_date(name, default):
         try:

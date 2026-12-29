@@ -32,7 +32,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.db import IntegrityError, transaction
-from django.db.models import Count, DateTimeField, Min, Q, Sum, Value
+from django.db.models import Count, DateTimeField, Exists, Min, OuterRef, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
@@ -134,16 +134,34 @@ def eligible_expenses(scope, period_start, period_end, include_older, run=None):
     The expenses a run for this period takes: approved, not in another run,
     dated up to the period end. Older ones (dated before the period) are
     included unless HR leaves them out, so a late approval is never lost.
-    For an open ``run``, those HR took out of it are left for a later run.
+    For an open ``run``, those HR held for later are left for a later run.
     """
     expenses = waiting_for_payroll(scope).filter(expense_date__lte=period_end)
     if not include_older:
         expenses = expenses.filter(expense_date__gte=period_start)
     if run is not None:
-        expenses = expenses.exclude(payout_items__run=run)
+        expenses = expenses.exclude(pk__in=held_for_later(run))
     return expenses.select_related(
         "category", "employee_id", "employee_id__employee_work_info"
     ).order_by("employee_id__employee_first_name", "expense_date", "id")
+
+
+def held_for_later(run):
+    """
+    Ids of the expenses HR held for later from this run, and not sent back
+    to review since the hold. A claim whose approval was undone and then
+    approved again is not held: it is offered to the run again.
+    """
+    undone_since = ExpenseReview.objects.filter(
+        expense=OuterRef("expense"),
+        action=ExpenseReview.UNAPPROVED,
+        created_at__gte=OuterRef("held_at"),
+    )
+    return (
+        run.items.filter(active=False, held_at__isnull=False)
+        .exclude(Exists(undone_since))
+        .values("expense_id")
+    )
 
 
 def visible_runs(scope):
@@ -567,7 +585,8 @@ def claim_row(item, status):
         status,
         item.run.code,
         timezone.localtime(approval.created_at).date() if approval else None,
-        item.run.paid_on,
+        # Only a claim that was paid: one taken out of the run was not.
+        item.run.paid_on if status == sheets.PAID else None,
     ]
 
 
@@ -738,7 +757,9 @@ def _held_people(run):
     paid_here = run.items.filter(active=True).values("employee_id")
     return sorted(
         set(
-            run.items.filter(active=False, expense__status=Expense.APPROVED)
+            run.items.filter(
+                expense_id__in=held_for_later(run), expense__status=Expense.APPROVED
+            )
             .exclude(employee_id__in=paid_here)
             .values_list("employee_name", flat=True)
         )
@@ -949,7 +970,7 @@ def payroll_hold(request, run_id):
             return redirect("expense-payroll-run", run_id=run_id)
         theirs = run.items.filter(active=True, employee_id=request.POST.get("employee"))
         name = theirs.values_list("employee_name", flat=True).first()
-        count = theirs.update(active=False)
+        count = theirs.update(active=False, held_at=timezone.now())
     if not count:
         messages.info(request, _("Nothing of theirs is left in this run."))
         return redirect("expense-payroll-run", run_id=run_id)
@@ -1011,6 +1032,31 @@ def payroll_mark_paid(request, run_id):
         if checks["problems"]:
             for problem in checks["problems"]:
                 messages.error(request, problem)
+            return redirect("expense-payroll-run", run_id=run_id)
+        # An approved claim this run could pay must not be left out unseen:
+        # HR add it, or confirm it waits for the next run.
+        left_out = list(
+            eligible_expenses(
+                _scope(request.user),
+                run.period_start,
+                run.period_end,
+                run.include_older,
+                run,
+            ).select_related(None)
+        )
+        if left_out and request.POST.get("left_out") != "1":
+            messages.error(
+                request,
+                _(
+                    "%(count)s approved claims for this period are not in this run: "
+                    "%(claims)s. Add them to the run, or confirm they wait for the "
+                    "next one."
+                )
+                % {
+                    "count": len(left_out),
+                    "claims": ", ".join(e.claim_id for e in left_out),
+                },
+            )
             return redirect("expense-payroll-run", run_id=run_id)
         if checks["unreadable"] and request.POST.get("without_cad") != "1":
             messages.error(

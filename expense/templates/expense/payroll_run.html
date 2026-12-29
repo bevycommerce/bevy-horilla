@@ -38,7 +38,7 @@
                     <div>
                         <div class="pr-card-title" style="margin-bottom: 6px">{% blocktrans count counter=new_expenses|length %}{{ counter }} more expense approved for this period{% plural %}{{ counter }} more expenses approved for this period{% endblocktrans %}</div>
                         <div>{% include "expense/_totals.html" with totals=new_totals %}</div>
-                        <div class="pr-muted" style="margin-top: 6px">{% trans "Add them only if payroll has not been sent yet. Otherwise leave them; the next run picks them up." %}</div>
+                        <div class="pr-muted" style="margin-top: 6px">{% for expense in new_expenses %}{{ expense.claim_id }} {{ expense.employee_id.get_full_name }}{% if not forloop.last %}, {% endif %}{% endfor %}. {% trans "Add them if payroll has not been sent yet. Otherwise leave them: Mark as paid asks you to confirm they wait for the next run." %}</div>
                     </div>
                     <form method="post" action="{% url 'expense-payroll-add' run.pk %}" hx-boost="false">{% csrf_token %}<input type="hidden" name="preview_key" value="{{ preview_key }}"><button type="submit" class="pr-btn pr-btn-soft">{% trans "Add to this run" %}</button></form>
                 </div>
@@ -103,6 +103,9 @@
                         {% csrf_token %}
                         <label>{% trans "Paid on" %}<input class="pr-input" type="date" name="paid_on" value="{{ today }}" max="{{ today }}" required></label>
                         <label>{% trans "Payment reference (optional)" %}<input class="pr-input" type="text" name="reference" maxlength="100" placeholder="{% trans 'e.g. bank batch or payroll month' %}" style="min-width: 240px"></label>
+                        {% if new_expenses and not checks.problems %}
+                            <label class="pr-check" style="height: auto; flex-basis: 100%"><input type="checkbox" name="left_out" value="1" required> {% blocktrans count counter=new_expenses|length %}{{ counter }} approved claim for this period is not in this run (see above). It waits for the next run.{% plural %}{{ counter }} approved claims for this period are not in this run (see above). They wait for the next run.{% endblocktrans %}</label>
+                        {% endif %}
                         {% if checks.unreadable and not checks.problems %}
                             <label class="pr-check" style="height: auto; flex-basis: 100%"><input type="checkbox" name="without_cad" value="1" required> {% trans "Close it without the CAD amounts. I keep the final payroll record myself." %}</label>
                         {% endif %}

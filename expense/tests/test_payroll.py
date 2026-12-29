@@ -542,3 +542,18 @@ class PayrollAccessTests(PayrollBase):
         self.assertEqual(home.context["runs"], [])
         preview = self.preview(TODAY.replace(day=1), TODAY)
         self.assertEqual([e.pk for e in preview.context["expenses"]], [theirs.pk])
+
+    def test_approving_does_not_name_another_companys_open_run(self):
+        self.expense(self.alice, 100)
+        run = self.create_run()
+        theirs = self.expense(self.outsider, 55, status=Expense.SUBMITTED)
+        self.login_other_hr()
+        page = self.client.post(
+            reverse("expense-decide", args=[theirs.pk]),
+            {"decision": "approve", "revision": theirs.current_revision()},
+            follow=True,
+        )
+        theirs.refresh_from_db()
+        self.assertEqual(theirs.status, Expense.APPROVED)
+        self.assertContains(page, "This claim waits for the next run")
+        self.assertNotContains(page, run.code)

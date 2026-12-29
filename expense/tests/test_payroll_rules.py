@@ -460,6 +460,43 @@ class HoldForLaterTests(SheetBase):
         self.assertEqual(self.sheet.rows()[bobs.claim_id]["Status"], "Approved")
         self.assertEqual(len(self.sheet.rows()), 2)
 
+    def test_only_paid_claims_get_a_paid_on_date(self):
+        paid = self.expense(self.alice, 100)
+        held = self.expense(self.bob, 70)
+        undone = self.expense(self.alice, 30)
+        run = self.create_run()
+        self.hold(run, self.bob)
+        self.client.post(
+            reverse("expense-decide", args=[undone.pk]),
+            {"decision": "undo", "note": "x", "revision": undone.current_revision()},
+        )
+        self.mark_paid(run, without_cad="")
+        rows = self.sheet.rows()
+        days = (TODAY - type(TODAY)(1899, 12, 30)).days
+        self.assertEqual(
+            {k: (v["Status"], v["Paid On"]) for k, v in rows.items()},
+            {
+                paid.claim_id: ("Paid", days),
+                held.claim_id: ("Withdrawn", None),
+                undone.claim_id: ("Withdrawn", None),
+            },
+        )
+        held.refresh_from_db()
+        undone.refresh_from_db()
+        self.assertEqual((held.status, undone.status), ("approved", "submitted"))
+        # The download says the same.
+        rows = payroll.sheet_rows()[0]
+        self.assertEqual(
+            sorted((r[0], r[10], r[13]) for r in rows),
+            sorted(
+                [
+                    (paid.claim_id, "Paid", TODAY),
+                    (held.claim_id, "Withdrawn", None),
+                    (undone.claim_id, "Withdrawn", None),
+                ]
+            ),
+        )
+
     def test_a_downloaded_run_asks_before_holding(self):
         self.expense(self.alice, 100)
         self.expense(self.bob, 70)
@@ -544,6 +581,88 @@ class UndoApprovalTests(SheetBase):
         self.assertEqual(self.sheet.rows()[expense.claim_id]["Status"], "Withdrawn")
         self.assertContains(page, "That run was downloaded")
 
+    def approve(self, expense):
+        expense.refresh_from_db()
+        return self.client.post(
+            reverse("expense-decide", args=[expense.pk]),
+            {"decision": "approve", "revision": expense.current_revision()},
+            follow=True,
+        )
+
+    def test_undone_then_approved_again_is_offered_back_to_the_open_run(self):
+        # EXP-0016 on staging: undone, approved again, then silently left out.
+        kept = self.expense(self.alice, 100)
+        again = self.expense(self.alice, 30)
+        run = self.create_run()
+        self.undo(again)
+        page = self.approve(again)
+        self.assertContains(page, f"Payroll run {run.code} is open")
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["new_expenses"], [again])
+        self.assertEqual(page.context["held"], [])
+        self.client.post(
+            reverse("expense-payroll-add", args=[run.pk]),
+            {"preview_key": page.context["preview_key"]},
+        )
+        self.assertEqual(
+            set(run.items.filter(active=True).values_list("expense", flat=True)),
+            {kept.pk, again.pk},
+        )
+        self.assertEqual(self.sheet.rows()[again.claim_id]["Status"], "Approved")
+        self.mark_paid(run, without_cad="")
+        again.refresh_from_db()
+        self.assertEqual(again.status, Expense.PAID)
+
+    def test_a_hold_after_adding_it_back_is_kept(self):
+        self.expense(self.alice, 100)
+        bobs = self.expense(self.bob, 30)
+        run = self.create_run()
+        self.undo(bobs)
+        self.approve(bobs)
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.client.post(
+            reverse("expense-payroll-add", args=[run.pk]),
+            {"preview_key": page.context["preview_key"]},
+        )
+        self.assertTrue(run.items.filter(expense=bobs, active=True).exists())
+        self.client.post(
+            reverse("expense-payroll-hold", args=[run.pk]), {"employee": self.bob.pk}
+        )
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["new_expenses"], [])
+        self.assertEqual(page.context["held"], ["Test Employee"])
+        # Undone and approved again after the hold: offered again.
+        self.undo(bobs)
+        self.approve(bobs)
+        page = self.client.get(reverse("expense-payroll-run", args=[run.pk]))
+        self.assertEqual(page.context["new_expenses"], [bobs])
+        self.assertEqual(page.context["held"], [])
+
+    def test_mark_paid_is_refused_while_an_approved_claim_is_left_out(self):
+        self.expense(self.alice, 100)
+        later = self.expense(self.alice, 30)
+        run = self.create_run()
+        self.undo(later)
+        self.approve(later)
+        response = self.client.post(
+            reverse("expense-payroll-paid", args=[run.pk]),
+            {"paid_on": TODAY.isoformat()},
+            follow=True,
+        )
+        self.assertContains(response, later.claim_id)
+        self.assertContains(response, 'name="left_out"')
+        run.refresh_from_db()
+        self.assertEqual(run.status, PayoutRun.PREPARED)
+        # Confirmed on purpose: it waits for the next run, unpaid.
+        self.client.post(
+            reverse("expense-payroll-paid", args=[run.pk]),
+            {"paid_on": TODAY.isoformat(), "left_out": "1"},
+        )
+        run.refresh_from_db()
+        later.refresh_from_db()
+        self.assertEqual((run.status, later.status), (PayoutRun.PAID, Expense.APPROVED))
+        self.assertEqual(self.create_run().items.get().expense, later)
+
     def test_waiting_approval_is_undone_too(self):
         expense = self.expense(self.alice, 100)
         self.undo(expense)
@@ -627,7 +746,7 @@ class OneOpenRunTests(PayrollBase):
         self.assertContains(self.preview(TODAY.replace(day=1), TODAY), "is still open")
         self.client.post(
             reverse("expense-payroll-paid", args=[first.pk]),
-            {"paid_on": TODAY.isoformat(), "without_cad": "1"},
+            {"paid_on": TODAY.isoformat(), "without_cad": "1", "left_out": "1"},
         )
         second = self.create_run()
         self.assertNotEqual(second.pk, first.pk)

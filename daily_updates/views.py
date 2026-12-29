@@ -25,10 +25,10 @@ from django.views.decorators.http import require_http_methods, require_POST
 from daily_updates import services, visibility
 from daily_updates.models import (
     COMBINED,
+    DEFAULT_VISIBILITY,
     EOD,
     MIDDAY,
     VISIBILITY_CHOICES,
-    VISIBLE_EVERYONE,
     VISIBLE_SELECTED,
     DailyUpdate,
     UpdateVisibility,
@@ -436,7 +436,7 @@ def visibility_settings(request):
         else:
             viewers = list(Employee.objects.filter(pk__in=viewer_ids, is_active=True))
             for employee in chosen:
-                if mode == VISIBLE_EVERYONE:
+                if mode == DEFAULT_VISIBILITY:
                     UpdateVisibility.objects.filter(employee=employee).delete()
                     continue
                 row, _created = UpdateVisibility.objects.update_or_create(
@@ -467,8 +467,8 @@ def visibility_settings(request):
         rows.append(
             {
                 "employee": employee,
-                "mode": row.mode if row else VISIBLE_EVERYONE,
-                "mode_label": row.get_mode_display() if row else dict(VISIBILITY_CHOICES)[VISIBLE_EVERYONE],
+                "mode": row.mode if row else DEFAULT_VISIBILITY,
+                "mode_label": row.get_mode_display() if row else dict(VISIBILITY_CHOICES)[DEFAULT_VISIBILITY],
                 "viewers": list(row.viewers.all()) if row else [],
             }
         )
@@ -476,6 +476,7 @@ def visibility_settings(request):
         "rows": rows,
         "query": query,
         "choices": VISIBILITY_CHOICES,
+        "default_mode": DEFAULT_VISIBILITY,
         "all_employees": Employee.objects.filter(is_active=True).order_by("employee_first_name", "employee_last_name"),
         "message": message,
         "error": error,

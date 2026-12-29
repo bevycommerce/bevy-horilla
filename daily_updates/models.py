@@ -121,6 +121,10 @@ VISIBILITY_CHOICES = [
     (VISIBLE_ADMINS, _("Only Super Admin and HR Admin")),
     (VISIBLE_SELECTED, _("Selected people")),
 ]
+# What applies when HR has not chosen anything for an employee (HR request
+# 2026-12-22): only the employee, Super Admin and HR Admin see their sign in
+# times and updates.
+DEFAULT_VISIBILITY = VISIBLE_ADMINS
 
 
 class UpdateVisibility(models.Model):
@@ -133,7 +137,7 @@ class UpdateVisibility(models.Model):
     employee = models.OneToOneField(
         "employee.Employee", on_delete=models.CASCADE, related_name="update_visibility"
     )
-    mode = models.CharField(max_length=10, choices=VISIBILITY_CHOICES, default=VISIBLE_EVERYONE)
+    mode = models.CharField(max_length=10, choices=VISIBILITY_CHOICES, default=DEFAULT_VISIBILITY)
     viewers = models.ManyToManyField("employee.Employee", blank=True, related_name="+")
     updated_at = models.DateTimeField(auto_now=True)
     updated_by = models.ForeignKey(

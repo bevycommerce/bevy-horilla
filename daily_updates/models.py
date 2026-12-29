@@ -130,8 +130,9 @@ DEFAULT_VISIBILITY = VISIBLE_ADMINS
 class UpdateVisibility(models.Model):
     """
     Who sees one employee's sign in times and daily updates on Company Updates
-    (HR rule 2026-11-25). No row means everyone. Super Admin and HR Admin
-    (the manage_update_visibility permission) always see everyone.
+    (HR rule 2026-11-25). No row means DEFAULT_VISIBILITY: only the employee,
+    Super Admin and HR Admin. Super Admin and HR Admin (the
+    manage_update_visibility permission) always see everyone.
     """
 
     employee = models.OneToOneField(

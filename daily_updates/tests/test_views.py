@@ -8,7 +8,16 @@ from django.utils import timezone
 
 from base.models import Department
 from daily_updates import services
-from daily_updates.models import COMBINED, EOD, MIDDAY, DailyUpdate, DailyUpdateRevision, MiddaySkip
+from daily_updates.models import (
+    COMBINED,
+    EOD,
+    MIDDAY,
+    VISIBLE_EVERYONE,
+    DailyUpdate,
+    DailyUpdateRevision,
+    MiddaySkip,
+    UpdateVisibility,
+)
 from employee.models import EmployeeWorkInformation
 from workspace_attendance.tests.helpers import make_workspace_employee
 
@@ -28,6 +37,10 @@ class ViewBase(TestCase):
         )
         cls.other.phone = PHONE
         cls.other.save()
+        # These pages are tested with colleagues who share their updates:
+        # with no setting, only HR and Super Admin would see them.
+        for employee in (cls.me, cls.other):
+            UpdateVisibility.objects.create(employee=employee, mode=VISIBLE_EVERYONE)
 
     def setUp(self):
         self.client.force_login(self.user)
@@ -51,7 +64,7 @@ class MyPageTests(ViewBase):
         self.assertContains(response, "Write Midday note later")
         self.assertContains(response, "Combine with End of Day")
         self.assertContains(response, "You still need your End of Day update before you sign out")
-        self.assertContains(response, "unless HR has limited who can see them")
+        self.assertContains(response, "Colleagues see them only if HR shares them")
         self.assertContains(response, self.today.strftime("%d %b %Y"))
 
     def test_unauthenticated_redirects(self):
@@ -252,7 +265,7 @@ class CompanyTests(ViewBase):
     def test_company_page_renders_with_notice_and_tabs(self):
         response = self.client.get(reverse("daily-updates-company"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "unless HR has limited who can see them")
+        self.assertContains(response, "Colleagues see them only if HR shares them")
         for label in ("Today", "Attendance", "Work Updates", "History"):
             self.assertContains(response, label)
 

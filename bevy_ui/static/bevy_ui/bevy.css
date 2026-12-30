@@ -125,7 +125,6 @@ body[data-bevy-theme] #sidebar .sidebar-subnav-link { color: var(--bevy-muted); 
 body[data-bevy-theme] #sidebar .sidebar-subnav-link:hover { background: var(--bevy-mint-2); color: var(--bevy-ink); }
 body[data-bevy-theme] #sidebar .sidebar-subnav-link.active,
 body[data-bevy-theme] #sidebar .sidebar-subnav-link[aria-current="page"] { color: var(--bevy-green); font-weight: 600; background: var(--bevy-mint); }
-body[data-bevy-theme] #sidebar .sidebar-version { border-top-color: var(--bevy-border); color: var(--bevy-muted); }
 
 /* ---------- Top bar ---------- */
 /* The first step of the page trail is the company name ("Horilla"); it is not shown */

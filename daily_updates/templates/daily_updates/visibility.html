@@ -21,7 +21,7 @@
             <div class="du-note du-note--error" role="alert">{% trans "Only the Super Admin and HR Admin can open this page." %}</div>
         {% else %}
             <div class="du-notice">
-                {% trans "Choose who sees each employee's sign in times and daily updates on Company Updates. Everyone is the normal setting. The Super Admin and HR Admin always see everyone." %}
+                {% trans "Choose who sees each employee's sign in times and daily updates on Company Updates. The normal setting is Only Super Admin and HR Admin: each employee and manager sees only their own. The Super Admin and HR Admin always see everyone." %}
             </div>
             {% if message %}<div class="du-note du-note--ok" role="status">{{ message }}</div>{% endif %}
             {% if error %}<div class="du-note du-note--error" role="alert">{{ error }}</div>{% endif %}
@@ -38,7 +38,7 @@
                     <div class="du-actions">
                         <label class="du-field">{% trans "Who can see them" %}
                             <select name="mode" class="du-select" required>
-                                {% for value, label in choices %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+                                {% for value, label in choices %}<option value="{{ value }}"{% if value == default_mode %} selected{% endif %}>{{ label }}</option>{% endfor %}
                             </select>
                         </label>
                         <fieldset class="du-field">
